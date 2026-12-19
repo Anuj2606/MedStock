@@ -1,0 +1,43 @@
+import mongoose from 'mongoose';
+
+const allocationSchema = new mongoose.Schema(
+  {
+    medicineId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Medicine',
+      required: true,
+    },
+    quantity: { type: Number, required: true, min: 1 },
+  },
+  { _id: false },
+);
+
+const saleSchema = new mongoose.Schema(
+  {
+    medicineId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Medicine',
+      required: true,
+    },
+    quantity: { type: Number, required: true, min: 1 },
+    soldAt: { type: Date, required: true, default: Date.now },
+    status: {
+      type: String,
+      enum: ['sold', 'returned'],
+      required: true,
+      default: 'sold',
+    },
+    soldBy: { type: String, required: true, default: 'owner', trim: true },
+    allocations: {
+      type: [allocationSchema],
+      required: true,
+      validate: {
+        validator: (allocations) => allocations.length > 0,
+        message: 'A sale must include at least one batch allocation',
+      },
+    },
+  },
+  { timestamps: true },
+);
+
+export const Sale = mongoose.model('Sale', saleSchema);

@@ -1,0 +1,25 @@
+import mongoose from 'mongoose';
+
+const restockDraftSchema = new mongoose.Schema(
+  {
+    medicineId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Medicine',
+      required: true,
+    },
+    quantity: { type: Number, required: true, min: 1 },
+    channel: { type: String, enum: ['email', 'whatsapp'], required: true },
+    message: { type: String, required: true, trim: true },
+    status: {
+      type: String,
+      enum: ['drafted', 'sent'],
+      required: true,
+      default: 'drafted',
+    },
+    createdAt: { type: Date, required: true, default: Date.now },
+    sentAt: { type: Date },
+  },
+  { versionKey: false },
+);
+
+export const RestockDraft = mongoose.model('RestockDraft', restockDraftSchema);
