@@ -41,7 +41,6 @@ describe('Restock draft API', () => {
     await Promise.all([Medicine.deleteMany({}), RestockDraft.deleteMany({})]);
     sendMail.mockReset();
     sendMail.mockResolvedValue({ messageId: 'mock-message-id' });
-    createTransport.mockClear();
   });
 
   afterAll(async () => {
@@ -111,16 +110,86 @@ describe('Restock draft API', () => {
       secure: false,
       auth: { user: 'test-user', pass: 'test-password' },
     });
+    expect(createTransport).toHaveBeenCalledTimes(1);
     expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
       to: 'orders@example.test',
       subject: 'Restock request: Paracetamol 500 mg',
     }));
   });
 
+  it('logs safe SMTP diagnostics and keeps the API error generic when delivery fails', async () => {
+    const medicine = await createMedicine();
+    const created = await draft(medicine, 'email');
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    sendMail.mockRejectedValueOnce(Object.assign(
+      new Error('SMTP authentication failed'),
+      { code: 'EAUTH', command: 'AUTH', responseCode: 535 },
+    ));
+
+    try {
+      const response = await withAuth(
+        request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
+        token,
+      ).send({ confirm: true });
+
+      expect(response.status).toBe(502);
+      expect(response.body.error.code).toBe('EMAIL_SEND_FAILED');
+      expect(log).toHaveBeenCalledWith('Restock email delivery failed', {
+        code: 'EAUTH',
+        command: 'AUTH',
+        responseCode: 535,
+      });
+      expect(createTransport).toHaveBeenCalledTimes(1);
+      expect((await RestockDraft.findById(created.body.draft._id)).status).toBe('drafted');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('saves edited draft text and sends that text', async () => {
+    const medicine = await createMedicine();
+    const created = await draft(medicine, 'email');
+    const editedMessage = 'Please send 24 cartons before Friday.';
+    const update = await withAuth(
+      request(app).put(`/api/restock/drafts/${created.body.draft._id}`),
+      token,
+    ).send({ message: editedMessage });
+
+    expect(update.status).toBe(200);
+    expect(update.body.draft.message).toBe(editedMessage);
+    expect(update.body.draft.status).toBe('drafted');
+
+    const sent = await withAuth(
+      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
+      token,
+    ).send({ confirm: true });
+
+    expect(sent.status).toBe(200);
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({ text: editedMessage }));
+  });
+
+  it('rejects editing a draft after it has been sent', async () => {
+    const medicine = await createMedicine();
+    const created = await draft(medicine, 'email');
+    await withAuth(
+      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
+      token,
+    ).send({ confirm: true });
+
+    const update = await withAuth(
+      request(app).put(`/api/restock/drafts/${created.body.draft._id}`),
+      token,
+    ).send({ message: 'A later edit' });
+
+    expect(update.status).toBe(409);
+    expect(update.body.error.code).toBe('DRAFT_ALREADY_SENT');
+  });
+
   it('does not mark a WhatsApp draft sent until the owner confirms it was opened', async () => {
     const medicine = await createMedicine();
     const created = await draft(medicine, 'whatsapp');
     const sendUrl = `/api/restock/drafts/${created.body.draft._id}/send`;
+    const transportCallsBefore = createTransport.mock.calls.length;
 
     const linkResponse = await withAuth(request(app).post(sendUrl), token)
       .send({ confirm: true });
@@ -129,7 +198,6 @@ describe('Restock draft API', () => {
     expect(linkResponse.body.requiresOpenConfirmation).toBe(true);
     expect(linkResponse.body.draft.status).toBe('drafted');
     expect(linkResponse.body.draft.sentAt).toBeUndefined();
-    expect(createTransport).not.toHaveBeenCalled();
 
     const openedResponse = await withAuth(request(app).post(sendUrl), token)
       .send({ confirm: true, opened: true });
@@ -137,5 +205,6 @@ describe('Restock draft API', () => {
     expect(openedResponse.body.draft.status).toBe('sent');
     expect(openedResponse.body.draft.sentAt).toBeTruthy();
     expect(openedResponse.body.requiresOpenConfirmation).toBe(false);
+    expect(createTransport).toHaveBeenCalledTimes(transportCallsBefore);
   });
 });

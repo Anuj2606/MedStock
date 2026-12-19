@@ -1,4 +1,8 @@
-import { createRestockDraft, sendRestockDraft } from '../services/restockService.js';
+import {
+  createRestockDraft,
+  sendRestockDraft,
+  updateRestockDraft,
+} from '../services/restockService.js';
 
 export async function postRestockDraft(request, response) {
   const draft = await createRestockDraft(request.validated.body);
@@ -11,4 +15,12 @@ export async function postSendRestockDraft(request, response) {
     request.validated.body,
   );
   response.status(200).json(result);
+}
+
+export async function putRestockDraft(request, response) {
+  const draft = await updateRestockDraft(
+    request.validated.params.id,
+    request.validated.body,
+  );
+  response.status(200).json({ draft });
 }

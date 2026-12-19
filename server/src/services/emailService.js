@@ -8,7 +8,9 @@ function createServiceError(statusCode, code, message) {
   return error;
 }
 
-export async function sendRestockEmail({ to, subject, text }) {
+let transporter;
+
+function getTransporter() {
   const { SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = env;
   if (!SMTP_HOST || !SMTP_PORT || !SMTP_USER || !SMTP_PASSWORD || !SMTP_FROM) {
     throw createServiceError(
@@ -18,16 +20,30 @@ export async function sendRestockEmail({ to, subject, text }) {
     );
   }
 
-  const transporter = nodemailer.createTransport({
-    host: SMTP_HOST,
-    port: SMTP_PORT,
-    secure: SMTP_SECURE,
-    auth: { user: SMTP_USER, pass: SMTP_PASSWORD },
-  });
+  if (!transporter) {
+    transporter = nodemailer.createTransport({
+      host: SMTP_HOST,
+      port: SMTP_PORT,
+      secure: SMTP_SECURE,
+      auth: { user: SMTP_USER, pass: SMTP_PASSWORD },
+    });
+  }
+
+  return transporter;
+}
+
+export async function sendRestockEmail({ to, subject, text }) {
+  const { SMTP_FROM } = env;
+  const transporter = getTransporter();
 
   try {
     return await transporter.sendMail({ from: SMTP_FROM, to, subject, text });
-  } catch {
+  } catch (error) {
+    console.error('Restock email delivery failed', {
+      code: error.code,
+      command: error.command,
+      responseCode: error.responseCode,
+    });
     throw createServiceError(502, 'EMAIL_SEND_FAILED', 'Email delivery failed');
   }
 }

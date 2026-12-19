@@ -126,6 +126,89 @@
 			],
 			"isBackground": false,
 			"problemMatcher": []
+		},
+		{
+			"label": "Check MedStock environment safely",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"server/scripts/.check-env.js"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Recheck MedStock environment safely",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"server/scripts/.check-env.js"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Find MedStock API process",
+			"type": "shell",
+			"command": "Get-NetTCPConnection",
+			"args": [
+				"-LocalPort",
+				"5000",
+				"-State",
+				"Listen",
+				"|",
+				"Select-Object",
+				"-ExpandProperty",
+				"OwningProcess"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Restart MedStock API process",
+			"type": "shell",
+			"command": "Stop-Process",
+			"args": [
+				"-Id",
+				"16136"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Start MedStock API with updated DB",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"server",
+				"start"
+			],
+			"isBackground": true,
+			"problemMatcher": []
+		},
+		{
+			"label": "Check configured MedStock owner",
+			"type": "shell",
+			"command": "node",
+			"args": [
+				"server/scripts/.check-owner.js"
+			],
+			"isBackground": false,
+			"problemMatcher": []
+		},
+		{
+			"label": "Seed configured MedStock database",
+			"type": "shell",
+			"command": "npm",
+			"args": [
+				"--prefix",
+				"server",
+				"run",
+				"seed"
+			],
+			"isBackground": false,
+			"problemMatcher": []
 		}
 	]
 }

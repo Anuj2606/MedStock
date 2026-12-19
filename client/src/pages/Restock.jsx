@@ -9,10 +9,13 @@ export default function Restock({ token }) {
   const [quantity, setQuantity] = useState('1');
   const [channel, setChannel] = useState('email');
   const [draft, setDraft] = useState(null);
+  const [message, setMessage] = useState('');
+  const [editingMessage, setEditingMessage] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState('');
   const [linkOpened, setLinkOpened] = useState(false);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
+  const [savingMessage, setSavingMessage] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -54,6 +57,8 @@ export default function Restock({ token }) {
         body: { medicineId, quantity: Number(quantity), channel },
       });
       setDraft(result.draft);
+      setMessage(result.draft.message);
+      setEditingMessage(false);
       setNotice('Draft created. Nothing has been sent.');
     } catch (requestError) {
       setActionError(requestError);
@@ -63,7 +68,7 @@ export default function Restock({ token }) {
   }
 
   async function deliver({ opened = false } = {}) {
-    if (!draft) return;
+    if (!draft || editingMessage) return;
     if (channel === 'email' && !window.confirm('Send this email restock request now?')) return;
     if (channel === 'whatsapp' && opened && !window.confirm('Confirm that you opened WhatsApp for this draft?')) return;
 
@@ -90,6 +95,30 @@ export default function Restock({ token }) {
       setActionError(requestError);
     } finally {
       setSending(false);
+    }
+  }
+
+  async function saveMessage() {
+    if (!draft) return;
+    setSavingMessage(true);
+    setActionError(null);
+    setNotice('');
+    try {
+      const result = await api(`/restock/drafts/${draft._id}`, {
+        token,
+        method: 'PUT',
+        body: { message },
+      });
+      setDraft(result.draft);
+      setMessage(result.draft.message);
+      setEditingMessage(false);
+      setWhatsappLink('');
+      setLinkOpened(false);
+      setNotice('Draft updated. Nothing has been sent.');
+    } catch (requestError) {
+      setActionError(requestError);
+    } finally {
+      setSavingMessage(false);
     }
   }
 
@@ -138,6 +167,8 @@ export default function Restock({ token }) {
               <select className="input-control" value={channel} onChange={(event) => {
                 setChannel(event.target.value);
                 setDraft(null);
+                setMessage('');
+                setEditingMessage(false);
                 setWhatsappLink('');
                 setLinkOpened(false);
                 setActionError(null);
@@ -175,19 +206,65 @@ export default function Restock({ token }) {
             </div>
             <span className="rounded-full bg-mint px-3 py-1 text-xs font-semibold capitalize text-leaf">{draft.status}</span>
           </div>
-          <pre className="mt-5 whitespace-pre-wrap rounded-xl bg-canvas p-4 font-sans text-sm leading-6 text-ink">{draft.message}</pre>
+          {editingMessage ? (
+            <label className="mt-5 block space-y-1.5">
+              <span className="text-sm font-medium text-ink">Message</span>
+              <textarea
+                className="input-control min-h-40 resize-y"
+                value={message}
+                onChange={(event) => setMessage(event.target.value)}
+                required
+                autoFocus
+              />
+            </label>
+          ) : (
+            <pre className="mt-5 whitespace-pre-wrap rounded-xl bg-canvas p-4 font-sans text-sm leading-6 text-ink">{draft.message}</pre>
+          )}
 
-          {draft.status !== 'sent' && draft.channel === 'email' && (
+          {draft.status !== 'sent' && !editingMessage && (
+            <button
+              className="button-secondary mt-5"
+              type="button"
+              onClick={() => {
+                setMessage(draft.message);
+                setActionError(null);
+                setEditingMessage(true);
+              }}
+              disabled={sending || savingMessage}
+            >
+              Edit message
+            </button>
+          )}
+          {draft.status !== 'sent' && editingMessage && (
+            <div className="mt-5 flex flex-wrap gap-3">
+              <button className="button-primary" type="button" onClick={saveMessage} disabled={savingMessage || !message.trim()}>
+                {savingMessage ? 'Saving…' : 'Save draft'}
+              </button>
+              <button
+                className="button-secondary"
+                type="button"
+                onClick={() => {
+                  setMessage(draft.message);
+                  setEditingMessage(false);
+                  setActionError(null);
+                }}
+                disabled={savingMessage}
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+          {draft.status !== 'sent' && draft.channel === 'email' && !editingMessage && (
             <button className="button-primary mt-5" type="button" onClick={() => deliver()} disabled={sending}>
               {sending ? 'Sending email…' : 'Confirm and send email'}
             </button>
           )}
-          {draft.status !== 'sent' && draft.channel === 'whatsapp' && !whatsappLink && (
+          {draft.status !== 'sent' && draft.channel === 'whatsapp' && !whatsappLink && !editingMessage && (
             <button className="button-primary mt-5" type="button" onClick={() => deliver()} disabled={sending}>
               {sending ? 'Preparing link…' : 'Get WhatsApp link'}
             </button>
           )}
-          {draft.status !== 'sent' && whatsappLink && (
+          {draft.status !== 'sent' && whatsappLink && !editingMessage && (
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <a
                 className="button-primary inline-flex"

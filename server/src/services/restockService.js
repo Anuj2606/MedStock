@@ -67,6 +67,20 @@ export async function createRestockDraft(data) {
   return draft;
 }
 
+export async function updateRestockDraft(id, { message }) {
+  const draft = await RestockDraft.findById(id);
+  if (!draft) {
+    throw createServiceError(404, 'RESTOCK_DRAFT_NOT_FOUND', 'Restock draft not found');
+  }
+  if (draft.status === 'sent') {
+    throw createServiceError(409, 'DRAFT_ALREADY_SENT', 'Sent restock drafts cannot be edited');
+  }
+
+  draft.message = message;
+  await draft.save();
+  return draft;
+}
+
 export async function sendRestockDraft(id, { opened = false }) {
   const { draft, medicine } = await getDraftAndMedicine(id);
   assertDraftCanBeSent(draft);

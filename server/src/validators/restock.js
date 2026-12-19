@@ -8,6 +8,10 @@ export const createRestockDraftSchema = z.object({
   channel: z.enum(['email', 'whatsapp']),
 }).strict();
 
+export const updateRestockDraftSchema = z.object({
+  message: z.string().trim().min(1),
+}).strict();
+
 export const sendRestockDraftSchema = z.object({
   confirm: z.literal(true),
   opened: z.boolean().optional(),

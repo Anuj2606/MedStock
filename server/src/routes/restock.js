@@ -2,17 +2,25 @@ import { Router } from 'express';
 import {
   postRestockDraft,
   postSendRestockDraft,
+  putRestockDraft,
 } from '../controllers/restockController.js';
 import { validate } from '../middleware/validate.js';
 import {
   createRestockDraftSchema,
   restockDraftIdSchema,
   sendRestockDraftSchema,
+  updateRestockDraftSchema,
 } from '../validators/restock.js';
 
 const router = Router();
 
 router.post('/drafts', validate(createRestockDraftSchema), postRestockDraft);
+router.put(
+  '/drafts/:id',
+  validate(restockDraftIdSchema, 'params'),
+  validate(updateRestockDraftSchema),
+  putRestockDraft,
+);
 router.post(
   '/drafts/:id/send',
   validate(restockDraftIdSchema, 'params'),
