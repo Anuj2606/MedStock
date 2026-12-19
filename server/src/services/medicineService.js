@@ -38,7 +38,10 @@ export async function listMedicines(filter) {
     query = { $expr: { $lte: ['$quantity', '$reorderLevel'] } };
   }
 
-  return Medicine.find(query).sort({ name: 1, batchNo: 1 });
+  const sort = filter === 'expiring'
+    ? { expiryDate: 1, name: 1, batchNo: 1 }
+    : { name: 1, batchNo: 1 };
+  return Medicine.find(query).sort(sort);
 }
 
 export async function createMedicine(data) {

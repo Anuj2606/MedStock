@@ -1,0 +1,34 @@
+import mongoose from 'mongoose';
+
+const draftSchema = new mongoose.Schema(
+  {
+    draftId: { type: String, required: true },
+    medicineId: { type: String, required: true },
+    quantity: { type: Number, required: true },
+    channel: { type: String, enum: ['email', 'whatsapp'], required: true },
+    status: { type: String, required: true },
+  },
+  { _id: false },
+);
+
+const messageSchema = new mongoose.Schema(
+  {
+    role: { type: String, enum: ['user', 'assistant'], required: true },
+    content: { type: String, required: true, maxlength: 8000 },
+    createdDrafts: { type: [draftSchema], default: [] },
+  },
+  { timestamps: true },
+);
+
+const conversationSchema = new mongoose.Schema(
+  {
+    title: { type: String, required: true, trim: true, maxlength: 80 },
+    messages: { type: [messageSchema], default: [] },
+  },
+  { timestamps: true },
+);
+
+export const AssistantConversation = mongoose.model(
+  'AssistantConversation',
+  conversationSchema,
+);

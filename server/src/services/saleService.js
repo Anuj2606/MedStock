@@ -53,6 +53,7 @@ export async function createSale(data) {
 
       let remaining = data.quantity;
       const allocations = [];
+      const batchDetails = [];
       for (const batch of eligibleBatches) {
         if (remaining === 0) break;
 
@@ -71,6 +72,7 @@ export async function createSale(data) {
         }
 
         allocations.push({ medicineId: batch._id, quantity });
+        batchDetails.push({ batchNo: batch.batchNo, quantity });
         remaining -= quantity;
       }
 
@@ -85,6 +87,8 @@ export async function createSale(data) {
       [sale] = await Sale.create(
         [
           {
+            medicineName: name,
+            batchDetails,
             medicineId: allocations[0].medicineId,
             quantity: data.quantity,
             soldBy: data.soldBy ?? 'owner',
@@ -99,6 +103,25 @@ export async function createSale(data) {
   } finally {
     await session.endSession();
   }
+}
+
+export async function listSales() {
+  const sales = await Sale.find()
+    .sort({ soldAt: -1, _id: -1 })
+    .populate('medicineId', 'name batchNo')
+    .populate('allocations.medicineId', 'batchNo')
+    .lean();
+
+  return sales.map((sale) => ({
+    ...sale,
+    medicineName: sale.medicineName ?? sale.medicineId?.name,
+    batchDetails: sale.batchDetails?.length
+      ? sale.batchDetails
+      : sale.allocations.map(({ medicineId, quantity }) => ({
+        batchNo: medicineId?.batchNo ?? 'Deleted batch',
+        quantity,
+      })),
+  }));
 }
 
 export async function returnSale(id) {

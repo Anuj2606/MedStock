@@ -29,6 +29,40 @@ function StockList({ items }) {
   );
 }
 
+function ExpiringList({ items }) {
+  if (items.length === 0) return <EmptyState>All clear.</EmptyState>;
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[620px] text-left text-sm">
+        <thead className="text-xs uppercase tracking-wide text-muted">
+          <tr>
+            <th className="px-3 py-2 font-medium">Medicine / batch</th>
+            <th className="px-3 py-2 font-medium">Expiry</th>
+            <th className="px-3 py-2 font-medium">Days left</th>
+            <th className="px-3 py-2 font-medium">Action needed</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-100">
+          {items.map((medicine) => (
+            <tr key={medicine._id}>
+              <td className="px-3 py-3">
+                <p className="font-medium text-ink">{medicine.name}</p>
+                <p className="mt-0.5 text-xs text-muted">Batch {medicine.batchNo}</p>
+              </td>
+              <td className="px-3 py-3 text-ink">{medicine.expiryDate.slice(0, 10)}</td>
+              <td className="px-3 py-3 font-semibold text-amber-700">
+                {medicine.daysLeft === 0 ? 'Today' : medicine.daysLeft}
+              </td>
+              <td className="px-3 py-3 text-ink">{medicine.actionNeeded}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function Dashboard({ token }) {
   const [dashboard, setDashboard] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -82,7 +116,9 @@ export default function Dashboard({ token }) {
                     {dashboard.counts[key]}
                   </span>
                 </div>
-                <StockList items={dashboard.lists[key]} />
+                {key === 'expiring'
+                  ? <ExpiringList items={dashboard.lists[key]} />
+                  : <StockList items={dashboard.lists[key]} />}
               </article>
             ))}
           </div>

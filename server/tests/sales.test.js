@@ -51,7 +51,56 @@ describe('Sales API', () => {
     expect(response.status).toBe(201);
     expect(response.body.sale.quantity).toBe(3);
     expect(response.body.sale.status).toBe('sold');
+    expect(response.body.sale.medicineName).toBe('Paracetamol');
+    expect(response.body.sale.batchDetails).toEqual([{ batchNo: 'PARA-1', quantity: 3 }]);
     expect((await Medicine.findById(medicine.id)).quantity).toBe(5);
+  });
+
+  it('returns recent sales with seller, item and batch details', async () => {
+    const medicine = await Medicine.create({
+      name: 'History medicine',
+      batchNo: 'HISTORY-1',
+      quantity: 8,
+      expiryDate: expiry(40),
+    });
+    await withAuth(request(app).post('/api/sales'), token)
+      .send({ medicineId: medicine.id, quantity: 2, soldBy: 'Asha' });
+
+    const response = await withAuth(request(app).get('/api/sales'), token);
+
+    expect(response.status).toBe(200);
+    expect(response.body.sales).toHaveLength(1);
+    expect(response.body.sales[0]).toMatchObject({
+      medicineName: 'History medicine',
+      batchDetails: [{ batchNo: 'HISTORY-1', quantity: 2 }],
+      soldBy: 'Asha',
+      status: 'sold',
+      quantity: 2,
+    });
+    expect(response.body.sales[0].soldAt).toBeTruthy();
+  });
+
+  it('fills item and batch details for sales created before history snapshots existed', async () => {
+    const medicine = await Medicine.create({
+      name: 'Legacy history medicine',
+      batchNo: 'LEGACY-1',
+      quantity: 8,
+      expiryDate: expiry(40),
+    });
+    await Sale.create({
+      medicineId: medicine._id,
+      quantity: 2,
+      soldBy: 'Owner',
+      allocations: [{ medicineId: medicine._id, quantity: 2 }],
+    });
+
+    const response = await withAuth(request(app).get('/api/sales'), token);
+
+    expect(response.status).toBe(200);
+    expect(response.body.sales[0]).toMatchObject({
+      medicineName: 'Legacy history medicine',
+      batchDetails: [{ batchNo: 'LEGACY-1', quantity: 2 }],
+    });
   });
 
   it('rejects a sale when non-expired stock is insufficient without changing stock', async () => {

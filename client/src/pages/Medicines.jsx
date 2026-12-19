@@ -30,6 +30,7 @@ function medicineForm(medicine) {
 export default function Medicines({ token }) {
   const [medicines, setMedicines] = useState([]);
   const [search, setSearch] = useState('');
+  const [supplierFilter, setSupplierFilter] = useState('');
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -58,11 +59,23 @@ export default function Medicines({ token }) {
 
   const visibleMedicines = useMemo(() => {
     const term = search.trim().toLowerCase();
-    if (!term) return medicines;
-    return medicines.filter((medicine) =>
-      `${medicine.name} ${medicine.batchNo}`.toLowerCase().includes(term),
-    );
-  }, [medicines, search]);
+    return medicines.filter((medicine) => {
+      const matchesSearch = !term
+        || `${medicine.name} ${medicine.batchNo} ${medicine.supplierName || ''}`.toLowerCase().includes(term);
+      const matchesSupplier = !supplierFilter
+        || medicine.supplierName?.trim().toLowerCase() === supplierFilter.toLowerCase();
+      return matchesSearch && matchesSupplier;
+    });
+  }, [medicines, search, supplierFilter]);
+
+  const suppliers = useMemo(() => (
+    [...new Map(
+      medicines
+        .map(({ supplierName }) => supplierName?.trim())
+        .filter(Boolean)
+        .map((supplier) => [supplier.toLowerCase(), supplier]),
+    ).values()].sort((first, second) => first.localeCompare(second))
+  ), [medicines]);
 
   function updateField(event) {
     setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
@@ -132,16 +145,31 @@ export default function Medicines({ token }) {
           <p className="text-sm font-medium text-leaf">Inventory</p>
           <h1 className="page-title">Medicines</h1>
         </div>
-        <label className="w-full max-w-xs">
-          <span className="sr-only">Search medicines</span>
-          <input
-            className="input-control"
-            type="search"
-            placeholder="Search name or batch…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </label>
+        <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+          <label className="w-full sm:max-w-xs">
+            <span className="sr-only">Search medicines or supplier</span>
+            <input
+              className="input-control"
+              type="search"
+              placeholder="Search name, batch, supplier…"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
+          <label className="w-full sm:w-56">
+            <span className="sr-only">Filter by supplier</span>
+            <select
+              className="input-control"
+              value={supplierFilter}
+              onChange={(event) => setSupplierFilter(event.target.value)}
+            >
+              <option value="">All suppliers</option>
+              {suppliers.map((supplier) => (
+                <option key={supplier} value={supplier}>{supplier}</option>
+              ))}
+            </select>
+          </label>
+        </div>
       </div>
 
       <article className="surface-card">
@@ -227,7 +255,7 @@ export default function Medicines({ token }) {
             </table>
             {loading && medicines.length > 0 && <div className="px-5"><Loading label="Refreshing medicines…" /></div>}
             {!loading && visibleMedicines.length === 0 && (
-              <div className="px-5"><EmptyState>{search ? 'No matching medicines.' : 'No medicines added yet.'}</EmptyState></div>
+              <div className="px-5"><EmptyState>{search || supplierFilter ? 'No matching medicines.' : 'No medicines added yet.'}</EmptyState></div>
             )}
           </div>
         )}

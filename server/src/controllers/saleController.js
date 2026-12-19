@@ -1,4 +1,9 @@
-import { createSale, returnSale } from '../services/saleService.js';
+import { createSale, listSales, returnSale } from '../services/saleService.js';
+
+export async function getSales(request, response) {
+  const sales = await listSales();
+  response.status(200).json({ sales });
+}
 
 export async function postSale(request, response) {
   const sale = await createSale(request.validated.body);

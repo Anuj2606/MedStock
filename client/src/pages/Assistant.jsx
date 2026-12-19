@@ -8,17 +8,86 @@ function getSpeechRecognition() {
 
 export default function Assistant({ token, onOpenDraft }) {
   const [messages, setMessages] = useState([]);
+  const [conversationId, setConversationId] = useState('');
+  const [conversations, setConversations] = useState([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
   const [error, setError] = useState(null);
+  const [historyError, setHistoryError] = useState(null);
   const [voiceError, setVoiceError] = useState('');
   const recognitionRef = useRef(null);
   const speechSupported = typeof window !== 'undefined' && Boolean(getSpeechRecognition());
 
-  useEffect(() => () => {
-    recognitionRef.current?.abort();
-  }, []);
+  useEffect(() => {
+    let active = true;
+
+    async function loadLatestConversation() {
+      setHistoryLoading(true);
+      setHistoryError(null);
+      try {
+        const result = await api('/assistant/conversations', { token });
+        if (!active) return;
+        setConversations(result.conversations);
+        const latest = result.conversations[0];
+        if (latest) {
+          const detail = await api(`/assistant/conversations/${latest._id}`, { token });
+          if (!active) return;
+          setConversationId(detail.conversation._id);
+          setMessages(detail.conversation.messages);
+        } else {
+          setConversationId('');
+          setMessages([]);
+        }
+      } catch (requestError) {
+        if (active) setHistoryError(requestError);
+      } finally {
+        if (active) setHistoryLoading(false);
+      }
+    }
+
+    loadLatestConversation();
+    return () => {
+      active = false;
+      recognitionRef.current?.abort();
+    };
+  }, [token]);
+
+  async function refreshHistory() {
+    try {
+      const result = await api('/assistant/conversations', { token });
+      setConversations(result.conversations);
+      setHistoryError(null);
+    } catch (requestError) {
+      setHistoryError(requestError);
+    }
+  }
+
+  async function openConversation(id) {
+    setHistoryLoading(true);
+    setHistoryError(null);
+    try {
+      const result = await api(`/assistant/conversations/${id}`, { token });
+      setConversationId(result.conversation._id);
+      setMessages(result.conversation.messages);
+      setHistoryOpen(false);
+    } catch (requestError) {
+      setHistoryError(requestError);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  function startNewChat() {
+    setConversationId('');
+    setMessages([]);
+    setInput('');
+    setError(null);
+    setHistoryError(null);
+    setHistoryOpen(false);
+  }
 
   function toggleVoiceInput() {
     if (listening) {
@@ -80,12 +149,15 @@ export default function Assistant({ token, onOpenDraft }) {
         token,
         method: 'POST',
         body: {
+          ...(conversationId ? { conversationId } : {}),
           messages: conversation.slice(-12).map(({ role, content: messageContent }) => ({
             role,
             content: messageContent,
           })),
         },
       });
+      setConversationId(result.conversationId);
+      await refreshHistory();
       if (result.createdDrafts?.length === 1) {
         setInput('');
         draftToOpen = result.createdDrafts[0].draftId;
@@ -118,22 +190,74 @@ export default function Assistant({ token, onOpenDraft }) {
           Hi, I’m Doosey. Ask me about expiring or low-stock batches. I can prepare a restock draft when you ask, but I can’t send messages.
         </p>
         <p className="mt-1 max-w-2xl text-xs text-muted">
-          Chat messages and relevant inventory fields are sent to Google Gemini for processing. Do not enter patient or personal data.
+          Chat history is saved in MedStock. Messages and relevant inventory fields are sent to Google Gemini for processing. Do not enter patient or personal data.
         </p>
       </div>
 
       <ErrorMessage error={error} />
+      <ErrorMessage error={historyError} />
       {error?.code === 'LLM_NOT_CONFIGURED' && (
         <p className="text-sm text-muted">Configure LLM_API_KEY in server/.env to enable chat. Keep the key private.</p>
       )}
 
       <article className="surface-card max-w-4xl">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <button
+              className="button-secondary inline-flex items-center gap-2"
+              type="button"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen((open) => !open)}
+            >
+              <svg aria-hidden="true" className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M3 12a9 9 0 1 0 2.64-6.36L3 8" />
+                <path d="M3 3v5h5m4-1v5l3 2" />
+              </svg>
+              History
+            </button>
+            <button className="button-secondary" type="button" onClick={startNewChat} disabled={sending}>
+              New chat
+            </button>
+          </div>
+          {historyLoading && <span className="text-xs text-muted" role="status">Loading chats…</span>}
+        </div>
+
+        {historyOpen && (
+          <div className="mb-4 rounded-xl border border-slate-200 p-3">
+            <h2 className="mb-2 text-sm font-semibold text-ink">Saved chats</h2>
+            {conversations.length === 0 ? (
+              <p className="py-2 text-sm text-muted">No saved chats yet.</p>
+            ) : (
+              <ul className="max-h-56 space-y-1 overflow-y-auto">
+                {conversations.map((conversation) => (
+                  <li key={conversation._id}>
+                    <button
+                      className={conversation._id === conversationId
+                        ? 'w-full rounded-lg bg-mint px-3 py-2 text-left text-sm text-ink'
+                        : 'w-full rounded-lg px-3 py-2 text-left text-sm text-ink hover:bg-canvas'}
+                      type="button"
+                      onClick={() => openConversation(conversation._id)}
+                    >
+                      <span className="block truncate font-medium">{conversation.title}</span>
+                      <span className="mt-0.5 block text-xs text-muted">
+                        {new Date(conversation.updatedAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
         <div className="mb-5 max-h-[28rem] space-y-3 overflow-y-auto" aria-live="polite" aria-relevant="additions">
-          {messages.length === 0 && (
+          {historyLoading && messages.length === 0 ? (
+            <p className="py-6 text-sm text-muted">Loading saved conversation…</p>
+          ) : messages.length === 0 ? (
             <p className="py-6 text-sm text-muted">
               Try “Which medicines expire in the next 30 days?” or “Show me the low-stock batches.”
             </p>
-          )}
+          ) : null}
           {messages.map((message, index) => (
             <div
               className={message.role === 'user'
@@ -169,19 +293,19 @@ export default function Assistant({ token, onOpenDraft }) {
               onChange={(event) => setInput(event.target.value)}
               maxLength={2000}
               placeholder="Ask about your inventory…"
-              disabled={sending}
+              disabled={sending || historyLoading}
               required
             />
           </label>
           <div className="flex flex-wrap items-center gap-3">
-            <button className="button-primary" type="submit" disabled={sending || !input.trim()}>
+            <button className="button-primary" type="submit" disabled={sending || historyLoading || !input.trim()}>
               {sending ? 'Sending…' : 'Send'}
             </button>
             <button
               className="button-secondary"
               type="button"
               onClick={toggleVoiceInput}
-              disabled={!speechSupported || sending}
+              disabled={!speechSupported || sending || historyLoading}
               aria-pressed={listening}
             >
               {listening ? 'Stop voice input' : 'Use voice'}

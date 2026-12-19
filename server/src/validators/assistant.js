@@ -12,8 +12,13 @@ const chatMessageSchema = z.discriminatedUnion('role', [
 ]);
 
 export const assistantChatSchema = z.object({
+  conversationId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid conversation id').optional(),
   messages: z.array(chatMessageSchema)
     .min(1)
     .max(12)
     .refine((messages) => messages.at(-1)?.role === 'user', 'Last message must be from the user'),
+}).strict();
+
+export const assistantConversationIdSchema = z.object({
+  id: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid conversation id'),
 }).strict();

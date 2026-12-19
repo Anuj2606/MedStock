@@ -12,8 +12,18 @@ const allocationSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const batchDetailSchema = new mongoose.Schema(
+  {
+    batchNo: { type: String, required: true },
+    quantity: { type: Number, required: true, min: 1 },
+  },
+  { _id: false },
+);
+
 const saleSchema = new mongoose.Schema(
   {
+    medicineName: { type: String, trim: true },
+    batchDetails: { type: [batchDetailSchema], default: [] },
     medicineId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Medicine',

@@ -4,6 +4,7 @@ import request from 'supertest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Medicine } from '../src/models/Medicine.js';
 import { RestockDraft } from '../src/models/RestockDraft.js';
+import { AssistantConversation } from '../src/models/AssistantConversation.js';
 import { addDaysToDateOnly, dateOnlyToDate, getTodayInIST } from '../src/utils/date.js';
 import { getTestOwnerToken, withAuth } from './helpers/auth.js';
 
@@ -38,12 +39,16 @@ describe('Assistant API', () => {
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connectDatabase(mongo.getUri());
-    await Promise.all([Medicine.init(), RestockDraft.init()]);
+    await Promise.all([Medicine.init(), RestockDraft.init(), AssistantConversation.init()]);
     token = await getTestOwnerToken(app);
   }, 30000);
 
   beforeEach(async () => {
-    await Promise.all([Medicine.deleteMany({}), RestockDraft.deleteMany({})]);
+    await Promise.all([
+      Medicine.deleteMany({}),
+      RestockDraft.deleteMany({}),
+      AssistantConversation.deleteMany({}),
+    ]);
     fetchMock.mockReset();
     sendMail.mockReset();
     createTransport.mockClear();
@@ -110,6 +115,41 @@ describe('Assistant API', () => {
       'draft_restock',
     ]);
     expect(JSON.stringify(fetchMock.mock.calls[1][1].body)).not.toContain('orders@example.test');
+  });
+
+  it('saves conversations and returns them through the authenticated history endpoints', async () => {
+    fetchMock
+      .mockResolvedValueOnce(providerResponse([{ text: 'There are two units left.' }]))
+      .mockResolvedValueOnce(providerResponse([{ text: 'The stock is below the reorder level.' }]));
+
+    const first = await chat('How much stock remains?');
+    const second = await withAuth(request(app).post('/api/assistant/chat'), token)
+      .send({
+        conversationId: first.body.conversationId,
+        messages: [{ role: 'user', content: 'Is it below the reorder level?' }],
+      });
+
+    const list = await withAuth(request(app).get('/api/assistant/conversations'), token);
+    const detail = await withAuth(
+      request(app).get(`/api/assistant/conversations/${first.body.conversationId}`),
+      token,
+    );
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(second.body.conversationId).toBe(first.body.conversationId);
+    expect(list.status).toBe(200);
+    expect(list.body.conversations).toHaveLength(1);
+    expect(list.body.conversations[0].title).toBe('How much stock remains?');
+    expect(detail.status).toBe(200);
+    expect(detail.body.conversation.messages.map(({ role, content }) => [role, content])).toEqual([
+      ['user', 'How much stock remains?'],
+      ['assistant', 'There are two units left.'],
+      ['user', 'Is it below the reorder level?'],
+      ['assistant', 'The stock is below the reorder level.'],
+    ]);
+    const followUpRequest = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(followUpRequest.contents.map(({ role }) => role)).toEqual(['user', 'model', 'user']);
   });
 
   it('cleans up Markdown markers and filler in assistant replies', async () => {

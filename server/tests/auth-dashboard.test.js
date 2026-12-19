@@ -82,10 +82,24 @@ describe('Authentication and dashboard', () => {
         reorderLevel: 10,
       },
       {
-        name: 'Expiring sample',
-        batchNo: 'DASH-NEAR',
+        name: 'Expiring later',
+        batchNo: 'DASH-LATER',
         quantity: 20,
         expiryDate: expiry(15),
+        reorderLevel: 10,
+      },
+      {
+        name: 'Expiring urgent',
+        batchNo: 'DASH-URGENT',
+        quantity: 2,
+        expiryDate: expiry(3),
+        reorderLevel: 5,
+      },
+      {
+        name: 'Expiring empty',
+        batchNo: 'DASH-EMPTY',
+        quantity: 0,
+        expiryDate: expiry(8),
         reorderLevel: 10,
       },
       {
@@ -107,9 +121,23 @@ describe('Authentication and dashboard', () => {
     const response = await withAuth(request(app).get('/api/dashboard'), token);
 
     expect(response.status).toBe(200);
-    expect(response.body.counts).toEqual({ expired: 1, expiring: 1, lowStock: 1 });
+    expect(response.body.counts).toEqual({ expired: 1, expiring: 3, lowStock: 3 });
     expect(response.body.lists.expired.map(({ name }) => name)).toEqual(['Expired sample']);
-    expect(response.body.lists.expiring.map(({ name }) => name)).toEqual(['Expiring sample']);
-    expect(response.body.lists.lowStock.map(({ name }) => name)).toEqual(['Low stock sample']);
+    expect(response.body.lists.expiring.map(({ name }) => name)).toEqual([
+      'Expiring urgent',
+      'Expiring empty',
+      'Expiring later',
+    ]);
+    expect(response.body.lists.expiring.map(({ daysLeft }) => daysLeft)).toEqual([3, 8, 15]);
+    expect(response.body.lists.expiring.map(({ actionNeeded }) => actionNeeded)).toEqual([
+      'Prioritize sale or return',
+      'No stock remaining',
+      'Plan stock rotation',
+    ]);
+    expect(response.body.lists.lowStock.map(({ name }) => name)).toEqual([
+      'Expiring empty',
+      'Expiring urgent',
+      'Low stock sample',
+    ]);
   });
 });
