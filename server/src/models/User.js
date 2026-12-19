@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 
 const userSchema = new mongoose.Schema(
   {
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     email: {
       type: String,
       required: true,
@@ -14,5 +15,7 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+userSchema.index({ role: 1 }, { unique: true });
 
 export const User = mongoose.model('User', userSchema);

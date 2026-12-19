@@ -59,7 +59,14 @@ async function seed() {
   const passwordHash = await bcrypt.hash(env.OWNER_PASSWORD, 12);
   await User.findOneAndUpdate(
     { email: env.OWNER_EMAIL.toLowerCase() },
-    { $set: { email: env.OWNER_EMAIL.toLowerCase(), passwordHash, role: 'owner' } },
+    {
+      $set: {
+        name: 'Owner',
+        email: env.OWNER_EMAIL.toLowerCase(),
+        passwordHash,
+        role: 'owner',
+      },
+    },
     { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
   );
 

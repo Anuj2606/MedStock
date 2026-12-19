@@ -8,6 +8,7 @@ export const TEST_OWNER_PASSWORD = 'test-owner-password';
 export async function createTestOwner() {
   await User.init();
   return User.create({
+    name: 'Test Owner',
     email: TEST_OWNER_EMAIL,
     passwordHash: await bcrypt.hash(TEST_OWNER_PASSWORD, 4),
     role: 'owner',
