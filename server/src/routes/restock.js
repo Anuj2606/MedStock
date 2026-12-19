@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  getRestockDraftById,
   postRestockDraft,
   postSendRestockDraft,
   putRestockDraft,
@@ -15,6 +16,11 @@ import {
 const router = Router();
 
 router.post('/drafts', validate(createRestockDraftSchema), postRestockDraft);
+router.get(
+  '/drafts/:id',
+  validate(restockDraftIdSchema, 'params'),
+  getRestockDraftById,
+);
 router.put(
   '/drafts/:id',
   validate(restockDraftIdSchema, 'params'),

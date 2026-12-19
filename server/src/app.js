@@ -4,6 +4,7 @@ import { env } from './config/env.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { authenticate } from './middleware/auth.js';
 import authRoutes from './routes/auth.js';
+import assistantRoutes from './routes/assistant.js';
 import dashboardRoutes from './routes/dashboard.js';
 import medicineRoutes from './routes/medicines.js';
 import restockRoutes from './routes/restock.js';
@@ -19,6 +20,7 @@ app.get('/api/health', (request, response) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/assistant', authenticate, assistantRoutes);
 app.use('/api/dashboard', authenticate, dashboardRoutes);
 app.use('/api/medicines', authenticate, medicineRoutes);
 app.use('/api/restock', authenticate, restockRoutes);

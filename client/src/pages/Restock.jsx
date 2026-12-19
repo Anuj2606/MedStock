@@ -3,7 +3,7 @@ import { api } from '../api/client.js';
 import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
 
-export default function Restock({ token }) {
+export default function Restock({ token, draftId }) {
   const [medicines, setMedicines] = useState([]);
   const [medicineId, setMedicineId] = useState('');
   const [quantity, setQuantity] = useState('1');
@@ -16,6 +16,7 @@ export default function Restock({ token }) {
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [savingMessage, setSavingMessage] = useState(false);
+  const [loadingDraft, setLoadingDraft] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -42,6 +43,39 @@ export default function Restock({ token }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!draftId) return undefined;
+
+    let active = true;
+    setLoadingDraft(true);
+    setActionError(null);
+    api(`/restock/drafts/${draftId}`, { token })
+      .then(({ draft: savedDraft }) => {
+        if (!active) return;
+        setDraft(savedDraft);
+        setMessage(savedDraft.message);
+        setMedicineId(savedDraft.medicineId);
+        setQuantity(String(savedDraft.quantity));
+        setChannel(savedDraft.channel);
+        setEditingMessage(false);
+        setWhatsappLink('');
+        setLinkOpened(false);
+        setNotice(
+          `Doosey created this ${savedDraft.channel === 'email' ? 'email' : 'WhatsApp'} draft. Nothing has been sent; review or edit the message below.`,
+        );
+      })
+      .catch((requestError) => {
+        if (active) setActionError(requestError);
+      })
+      .finally(() => {
+        if (active) setLoadingDraft(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [draftId, token]);
 
   async function createDraft(event) {
     event.preventDefault();
@@ -133,6 +167,7 @@ export default function Restock({ token }) {
       </div>
 
       <ErrorMessage error={error} />
+      {loadingDraft && <Loading label="Loading saved restock draft…" />}
       <article className="surface-card max-w-3xl">
         {loading ? <Loading label="Loading medicines…" /> : medicines.length === 0 ? (
           <EmptyState>Add medicines before creating restock drafts.</EmptyState>

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Assistant from './pages/Assistant.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Login from './pages/Login.jsx';
 import Medicines from './pages/Medicines.jsx';
@@ -10,18 +11,21 @@ const pages = [
   { id: 'medicines', label: 'Medicines' },
   { id: 'sales', label: 'Sales' },
   { id: 'restock', label: 'Restock' },
+  { id: 'assistant', label: 'Doosey' },
 ];
 
-function Page({ page, token }) {
+function Page({ page, token, assistantDraftId, onOpenDraft }) {
   if (page === 'medicines') return <Medicines token={token} />;
   if (page === 'sales') return <Sales token={token} />;
-  if (page === 'restock') return <Restock token={token} />;
+  if (page === 'restock') return <Restock token={token} draftId={assistantDraftId} />;
+  if (page === 'assistant') return <Assistant token={token} onOpenDraft={onOpenDraft} />;
   return <Dashboard token={token} />;
 }
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('medstock-token'));
   const [page, setPage] = useState('dashboard');
+  const [assistantDraftId, setAssistantDraftId] = useState('');
 
   function login(nextToken) {
     localStorage.setItem('medstock-token', nextToken);
@@ -31,6 +35,11 @@ export default function App() {
   function logout() {
     localStorage.removeItem('medstock-token');
     setToken(null);
+  }
+
+  function openRestockDraft(draftId) {
+    setAssistantDraftId(draftId);
+    setPage('restock');
   }
 
   if (!token) return <Login onLogin={login} />;
@@ -63,7 +72,12 @@ export default function App() {
         </div>
       </header>
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
-        <Page page={page} token={token} />
+        <Page
+          page={page}
+          token={token}
+          assistantDraftId={assistantDraftId}
+          onOpenDraft={openRestockDraft}
+        />
       </main>
       <footer className="mx-auto max-w-7xl px-4 pb-8 text-xs text-muted sm:px-6 lg:px-8">
         MedStock · Pharmacy stock and expiry tracker

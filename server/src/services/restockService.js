@@ -67,6 +67,14 @@ export async function createRestockDraft(data) {
   return draft;
 }
 
+export async function getRestockDraft(id) {
+  const draft = await RestockDraft.findById(id);
+  if (!draft) {
+    throw createServiceError(404, 'RESTOCK_DRAFT_NOT_FOUND', 'Restock draft not found');
+  }
+  return draft;
+}
+
 export async function updateRestockDraft(id, { message }) {
   const draft = await RestockDraft.findById(id);
   if (!draft) {

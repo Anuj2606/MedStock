@@ -79,6 +79,20 @@ describe('Restock draft API', () => {
     expect(sendMail).not.toHaveBeenCalled();
   });
 
+  it('retrieves a saved draft for review', async () => {
+    const medicine = await createMedicine();
+    const created = await draft(medicine, 'email');
+    const response = await withAuth(
+      request(app).get(`/api/restock/drafts/${created.body.draft._id}`),
+      token,
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.body.draft._id).toBe(created.body.draft._id);
+    expect(response.body.draft.message).toBe(created.body.draft.message);
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
   it('rejects sending without confirm true', async () => {
     const medicine = await createMedicine();
     const created = await draft(medicine, 'email');
