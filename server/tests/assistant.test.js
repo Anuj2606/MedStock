@@ -6,6 +6,7 @@ import { Medicine } from '../src/models/Medicine.js';
 import { RestockDraft } from '../src/models/RestockDraft.js';
 import { AssistantConversation } from '../src/models/AssistantConversation.js';
 import { User } from '../src/models/User.js';
+import { executeMedstockTool } from '../src/llm/medstockTools.js';
 import { addDaysToDateOnly, dateOnlyToDate, getTodayInIST } from '../src/utils/date.js';
 import { getTestOwnerToken, withAuth } from './helpers/auth.js';
 
@@ -119,6 +120,29 @@ describe('Assistant API', () => {
       'draft_restock',
     ]);
     expect(JSON.stringify(fetchMock.mock.calls[1][1].body)).not.toContain('orders@example.test');
+  });
+
+  it('scopes low-stock assistant results to the authenticated user', async () => {
+    await createMedicine();
+    const otherOwner = await User.create({
+      name: 'Other Owner',
+      email: 'other-owner@example.test',
+      passwordHash: 'test-hash',
+      role: 'owner',
+    });
+    await Medicine.create({
+      userId: otherOwner._id,
+      name: 'Private low-stock medicine',
+      batchNo: 'PRIVATE-LOW',
+      quantity: 0,
+      reorderLevel: 10,
+      expiryDate: expiry,
+    });
+
+    const medicines = await executeMedstockTool('get_low_stock', {}, userId);
+
+    expect(medicines).toHaveLength(1);
+    expect(medicines[0].name).toBe('Paracetamol 500 mg');
   });
 
   it('saves conversations and returns them through the authenticated history endpoints', async () => {

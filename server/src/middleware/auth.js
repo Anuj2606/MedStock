@@ -1,5 +1,7 @@
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { env } from '../config/env.js';
+import { User } from '../models/User.js';
 
 function unauthorized() {
   const error = new Error('Authentication required');
@@ -8,7 +10,7 @@ function unauthorized() {
   return error;
 }
 
-export function authenticate(request, response, next) {
+export async function authenticate(request, response, next) {
   const authorization = request.get('authorization');
   if (!authorization?.startsWith('Bearer ')) {
     return next(unauthorized());
@@ -21,7 +23,18 @@ export function authenticate(request, response, next) {
       || payload === null
       || payload.role !== 'owner'
       || typeof payload.sub !== 'string'
+      || !mongoose.isValidObjectId(payload.sub)
     ) {
+      return next(unauthorized());
+    }
+
+    const user = await User.findOne({ _id: payload.sub })
+      .select('+sessionVersion')
+      .lean();
+    const tokenVersion = Number.isInteger(payload.sessionVersion)
+      ? payload.sessionVersion
+      : 0;
+    if (!user || (user.sessionVersion ?? 0) !== tokenVersion) {
       return next(unauthorized());
     }
 

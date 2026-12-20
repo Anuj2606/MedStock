@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import Assistant from './pages/Assistant.jsx';
 import Account from './pages/Account.jsx';
+import ConfirmDispatch from './pages/ConfirmDispatch.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Login from './pages/Login.jsx';
 import Medicines from './pages/Medicines.jsx';
 import Restock from './pages/Restock.jsx';
+import ResetPassword from './pages/ResetPassword.jsx';
 import Sales from './pages/Sales.jsx';
+import SupplierOrder from './pages/SupplierOrder.jsx';
 
 const pages = [
   { id: 'dashboard', label: 'Dashboard' },
@@ -62,6 +65,9 @@ export default function App() {
   const [page, setPage] = useState('dashboard');
   const [assistantDraftId, setAssistantDraftId] = useState('');
   const [selectedMedicineId, setSelectedMedicineId] = useState('');
+  const isResetPasswordPage = window.location.pathname.replace(/\/+$/, '') === '/reset-password';
+  const isConfirmDispatchPage = window.location.pathname.replace(/\/+$/, '') === '/confirm-dispatch';
+  const isSupplierOrderPage = window.location.pathname.replace(/\/+$/, '') === '/supplier/order';
 
   function login(nextToken) {
     localStorage.setItem('medstock-token', nextToken);
@@ -97,6 +103,9 @@ export default function App() {
     setPage('restock');
   }
 
+  if (isResetPasswordPage) return <ResetPassword />;
+  if (isConfirmDispatchPage) return <ConfirmDispatch />;
+  if (isSupplierOrderPage) return <SupplierOrder />;
   if (!token) return <Login onLogin={login} />;
 
   return (

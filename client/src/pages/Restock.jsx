@@ -4,8 +4,13 @@ import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
 
+function formatHistoryDate(value) {
+  return value ? new Date(value).toLocaleString() : '—';
+}
+
 export default function Restock({ token, draftId, initialMedicineId = '' }) {
   const [medicines, setMedicines] = useState([]);
+  const [liveOrders, setLiveOrders] = useState([]);
   const [medicineId, setMedicineId] = useState(initialMedicineId);
   const [quantity, setQuantity] = useState('30');
   const [channel, setChannel] = useState('email');
@@ -16,6 +21,8 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
   const [linkOpened, setLinkOpened] = useState(false);
   const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState(null);
   const [creating, setCreating] = useState(false);
   const [savingMessage, setSavingMessage] = useState(false);
   const [loadingDraft, setLoadingDraft] = useState(false);
@@ -45,9 +52,35 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
     }
   }, [token, initialMedicineId]);
 
+  const loadLiveOrders = useCallback(async ({ showLoading = true } = {}) => {
+    if (showLoading) setOrdersLoading(true);
+    setOrdersError(null);
+    try {
+      const result = await api('/restock/history', { token });
+      setLiveOrders(result.history);
+    } catch (requestError) {
+      setOrdersError(requestError);
+    } finally {
+      if (showLoading) setOrdersLoading(false);
+    }
+  }, [token]);
+
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    loadLiveOrders();
+    const refreshInterval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') loadLiveOrders({ showLoading: false });
+    }, 15000);
+    const refreshOnFocus = () => loadLiveOrders({ showLoading: false });
+    window.addEventListener('focus', refreshOnFocus);
+    return () => {
+      window.clearInterval(refreshInterval);
+      window.removeEventListener('focus', refreshOnFocus);
+    };
+  }, [loadLiveOrders]);
 
   useEffect(() => {
     if (!draftId) return undefined;
@@ -66,9 +99,11 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
         setEditingMessage(false);
         setWhatsappLink('');
         setLinkOpened(false);
-        setNotice(
-          `Doosey created this ${savedDraft.channel === 'email' ? 'email' : 'WhatsApp'} draft. Nothing has been sent.`,
-        );
+        setNotice(savedDraft.status === 'dispatched'
+          ? 'This restock order has been dispatched.'
+          : savedDraft.status === 'sent'
+            ? 'This restock request has been sent.'
+            : `Doosey created this ${savedDraft.channel === 'email' ? 'email' : 'WhatsApp'} draft. Nothing has been sent.`);
       })
       .catch((requestError) => {
         if (active) setActionError(requestError);
@@ -127,9 +162,12 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
       setLinkOpened(false);
       setNotice(
         result.draft.status === 'sent'
-          ? 'Restock request marked as sent.'
+          ? targetChannel === 'email'
+            ? 'Restock email sent with a unique supplier dispatch link.'
+            : 'Restock request marked as sent.'
           : 'Open the WhatsApp link, then confirm that you opened it.',
       );
+      if (result.draft.status === 'sent') await loadLiveOrders();
     } catch (requestError) {
       setActionError(requestError);
     } finally {
@@ -184,11 +222,13 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       {/* Compact Page Header */}
-      <section className="flex shrink-0 items-baseline gap-x-3 gap-y-0.5">
-        <h1 className="page-title">Restock</h1>
-        <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
-          Create supplier drafts. Nothing is sent until you confirm.
-        </p>
+      <section className="flex shrink-0 items-center justify-between gap-3">
+        <div className="flex min-w-0 items-baseline gap-x-3 gap-y-0.5">
+          <h1 className="page-title">Restock</h1>
+          <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
+            Create supplier drafts. Nothing is sent until you confirm.
+          </p>
+        </div>
       </section>
 
       <div className="shrink-0 empty:hidden">
@@ -293,7 +333,9 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
               </p>
             </div>
             {draft ? (
-              draft.status === 'sent' ? (
+              draft.status === 'dispatched' ? (
+                <StatusBadge variant="healthy">Dispatched</StatusBadge>
+              ) : draft.status === 'sent' ? (
                 <StatusBadge variant="healthy">Sent</StatusBadge>
               ) : (
                 <StatusBadge variant="expiring" icon="lock">
@@ -345,7 +387,7 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
                     Drafted message
                   </label>
                   <div className="flex items-center gap-1.5">
-                    {draft.status !== 'sent' && !editingMessage && (
+                    {draft.status === 'drafted' && !editingMessage && (
                       <button
                         type="button"
                         className="button-small"
@@ -382,7 +424,7 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
                 />
               </div>
 
-              {draft.status !== 'sent' && editingMessage && (
+              {draft.status === 'drafted' && editingMessage && (
                 <div className="mt-3 flex shrink-0 gap-2 border-t border-surface-container-high pt-3">
                   <button
                     className="button-primary"
@@ -407,8 +449,13 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
                 </div>
               )}
 
-              {draft.status !== 'sent' && !editingMessage && (
+              {draft.status === 'drafted' && !editingMessage && (
                 <div className="mt-3 grid shrink-0 grid-cols-1 gap-2.5 border-t border-surface-container-high pt-3 sm:grid-cols-2">
+                  {draft.channel === 'email' && (
+                    <p className="font-body text-label-sm text-on-surface-variant sm:col-span-2">
+                      A unique supplier dispatch link is added to each confirmed email.
+                    </p>
+                  )}
                   {draft.channel === 'email' ? (
                     <button
                       type="button"
@@ -457,12 +504,88 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
                       </button>
                     </>
                   )}
+
                 </div>
               )}
+
             </>
           )}
         </section>
       </div>
+
+      <section className="flex max-h-48 shrink-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest p-3 shadow-sm">
+        <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
+          <h2 className="font-headline text-[16px] font-semibold text-on-surface">
+            Live orders
+          </h2>
+          <button
+            type="button"
+            className="button-small"
+            onClick={loadLiveOrders}
+            disabled={ordersLoading}
+            aria-label="Refresh live orders"
+          >
+            <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+              refresh
+            </span>
+            <span>{ordersLoading ? 'Refreshing…' : 'Refresh'}</span>
+          </button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {ordersLoading ? (
+            <Loading label="Loading live orders…" />
+          ) : ordersError ? (
+            <ErrorMessage error={ordersError} />
+          ) : liveOrders.length === 0 ? (
+            <EmptyState>No live orders yet.</EmptyState>
+          ) : (
+            <table className="w-full min-w-[700px] border-collapse text-left">
+              <thead className="sticky top-0 bg-surface-container-lowest">
+                <tr className="border-b border-outline-variant font-label text-label-sm text-on-surface-variant">
+                  <th className="px-3 py-2">Supplier</th>
+                  <th className="px-3 py-2">Medicine</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2">Sent</th>
+                  <th className="px-3 py-2">Dispatched</th>
+                </tr>
+              </thead>
+              <tbody>
+                {liveOrders.map((order) => (
+                  <tr
+                    key={order._id}
+                    className="border-b border-surface-container-high font-body text-body-sm text-on-surface"
+                  >
+                    <td className="px-3 py-2">
+                      <div>{order.supplierName}</div>
+                      {order.supplierEmail && (
+                        <div className="text-label-sm text-on-surface-variant">
+                          {order.supplierEmail}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-3 py-2">
+                      {order.medicineName} · {order.quantity}
+                    </td>
+                    <td className="px-3 py-2">
+                      <StatusBadge variant={order.status === 'expired' ? 'expiring' : 'healthy'}>
+                        {order.status === 'dispatched'
+                          ? 'Dispatched'
+                          : order.status === 'expired' ? 'Expired' : 'Sent'}
+                      </StatusBadge>
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      {formatHistoryDate(order.sentAt)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      {formatHistoryDate(order.dispatchedAt)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

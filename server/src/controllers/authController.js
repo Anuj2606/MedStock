@@ -1,7 +1,11 @@
 import bcrypt from 'bcryptjs';
+import { createHash, randomBytes } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { User } from '../models/User.js';
+import { sendPasswordResetEmail } from '../services/emailService.js';
+
+const PASSWORD_RESET_MESSAGE = 'A password reset link has been sent.';
 
 function duplicateEmail() {
   const error = new Error('An account with this email already exists');
@@ -19,7 +23,7 @@ function invalidCredentials() {
 
 function createToken(user) {
   return jwt.sign(
-    { role: user.role },
+    { role: user.role, sessionVersion: user.sessionVersion ?? 0 },
     env.JWT_SECRET,
     { subject: user.id, expiresIn: '12h' },
   );
@@ -46,6 +50,13 @@ function userNotFound() {
   const error = new Error('User not found');
   error.statusCode = 404;
   error.code = 'NOT_FOUND';
+  return error;
+}
+
+function resetAccountNotFound() {
+  const error = new Error('Account not found. Please sign up first.');
+  error.statusCode = 404;
+  error.code = 'ACCOUNT_NOT_FOUND';
   return error;
 }
 
@@ -78,12 +89,84 @@ export async function postSignup(request, response) {
 
 export async function postLogin(request, response) {
   const { email, password } = request.validated.body;
-  const user = await User.findOne(emailMatches(email)).select('+passwordHash');
+  const user = await User.findOne(emailMatches(email))
+    .select('+passwordHash +sessionVersion');
   if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
     throw invalidCredentials();
   }
 
   response.status(200).json({ token: createToken(user) });
+}
+
+export async function postForgotPassword(request, response) {
+  const { email } = request.validated.body;
+  const user = await User.findOne(emailMatches(email));
+
+  if (!user) throw resetAccountNotFound();
+
+  const resetToken = randomBytes(32).toString('hex');
+  const passwordResetTokenHash = createHash('sha256').update(resetToken).digest('hex');
+  const passwordResetExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+  await User.updateOne(
+    { _id: user._id },
+    { $set: { passwordResetTokenHash, passwordResetExpiresAt } },
+  );
+
+  const clientOrigin = env.CLIENT_ORIGIN.replace(/\/$/, '');
+  const resetUrl = `${clientOrigin}/reset-password?token=${encodeURIComponent(resetToken)}`;
+  try {
+    await sendPasswordResetEmail({
+      to: user.email,
+      text: `Use this link to reset your MedStock password. The link expires in 30 minutes:\n\n${resetUrl}`,
+    });
+  } catch (error) {
+    if (error.code === 'SMTP_NOT_CONFIGURED') {
+      console.warn('Password reset email not sent because SMTP is not configured');
+    } else {
+      throw error;
+    }
+  }
+
+  response.status(200).json({ message: PASSWORD_RESET_MESSAGE });
+}
+
+function invalidOrExpiredResetToken() {
+  const error = new Error('Password reset link is invalid or has expired');
+  error.statusCode = 400;
+  error.code = 'INVALID_OR_EXPIRED_RESET_TOKEN';
+  return error;
+}
+
+export async function postResetPassword(request, response) {
+  const { token, newPassword } = request.validated.body;
+  const passwordResetTokenHash = createHash('sha256').update(token).digest('hex');
+  const user = await User.findOne({
+    passwordResetTokenHash,
+    passwordResetExpiresAt: { $gt: new Date() },
+  }).select('_id');
+  if (!user) throw invalidOrExpiredResetToken();
+
+  const passwordHash = await bcrypt.hash(newPassword, 12);
+  const updatedUser = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      passwordResetTokenHash,
+      passwordResetExpiresAt: { $gt: new Date() },
+    },
+    {
+      $set: { passwordHash },
+      $unset: {
+        passwordResetTokenHash: 1,
+        passwordResetExpiresAt: 1,
+      },
+      $inc: { sessionVersion: 1 },
+    },
+    { new: false },
+  );
+
+  if (!updatedUser) throw invalidOrExpiredResetToken();
+  response.status(200).json({ message: 'Password has been reset successfully.' });
 }
 
 export async function patchProfile(request, response) {

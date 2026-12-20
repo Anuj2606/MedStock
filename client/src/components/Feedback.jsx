@@ -13,7 +13,9 @@ export function ErrorMessage({ error }) {
       <div className="font-body text-body-md">
         <p className="font-label text-label-lg">
           {error.message || 'Something went wrong.'}
-          {error.code && <span className="ml-1.5 font-mono text-mono-sm font-medium">({error.code})</span>}
+          {error.code && error.code !== 'NOT_FOUND' && error.code !== 'ACCOUNT_NOT_FOUND' && (
+            <span className="ml-1.5 font-mono text-mono-sm font-medium">({error.code})</span>
+          )}
         </p>
         {details.length > 0 && (
           <ul className="mt-1.5 list-inside list-disc space-y-1 text-body-md">

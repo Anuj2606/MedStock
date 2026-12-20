@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import { Medicine } from '../models/Medicine.js';
 import { addDaysToDateOnly, dateOnlyToDate, getTodayInIST, isPastDateInIST } from '../utils/date.js';
 
@@ -21,6 +22,10 @@ function normalizeDatabaseError(error) {
   return error;
 }
 
+function escapeRegex(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 export async function listMedicines(filter, userId) {
   const today = getTodayInIST();
   const query = { userId };
@@ -40,6 +45,64 @@ export async function listMedicines(filter, userId) {
     ? { expiryDate: 1, name: 1, batchNo: 1 }
     : { name: 1, batchNo: 1 };
   return Medicine.find(query).sort(sort);
+}
+
+export async function suggestMedicines(query, userId) {
+  const escapedQuery = escapeRegex(query);
+  return Medicine.aggregate([
+    {
+      $match: {
+        userId: new mongoose.Types.ObjectId(userId),
+        name: { $regex: escapedQuery, $options: 'i' },
+      },
+    },
+    { $sort: { createdAt: -1, _id: -1 } },
+    {
+      $group: {
+        _id: { $toLower: '$name' },
+        medicine: { $first: '$$ROOT' },
+      },
+    },
+    {
+      $addFields: {
+        startsWithQuery: {
+          $eq: [
+            { $indexOfCP: [{ $toLower: '$medicine.name' }, query.toLowerCase()] },
+            0,
+          ],
+        },
+      },
+    },
+    { $sort: { startsWithQuery: -1, 'medicine.name': 1 } },
+    { $limit: 8 },
+    {
+      $project: {
+        _id: 0,
+        name: '$medicine.name',
+        supplierName: { $ifNull: ['$medicine.supplierName', null] },
+        supplierPhone: { $ifNull: ['$medicine.supplierPhone', null] },
+        supplierEmail: { $ifNull: ['$medicine.supplierEmail', null] },
+        reorderLevel: { $ifNull: ['$medicine.reorderLevel', 10] },
+      },
+    },
+  ]);
+}
+
+export async function suggestNextBatch(name, year, userId) {
+  const code = name.trim().split(/\s+/)[0].replace(/[^a-z\d]/gi, '').slice(0, 3).toUpperCase() || 'MED';
+  const prefix = `${code}-${year}-B`;
+  const sequencePattern = new RegExp(`^${escapeRegex(prefix)}\\d+$`, 'i');
+  const existingBatches = await Medicine.find({
+    userId,
+    batchNo: { $regex: sequencePattern },
+  }).select('batchNo').lean();
+  const occupied = new Set(existingBatches.map(({ batchNo }) => batchNo.toUpperCase()));
+
+  let sequence = 1;
+  while (occupied.has(`${prefix}${String(sequence).padStart(2, '0')}`.toUpperCase())) {
+    sequence += 1;
+  }
+  return `${prefix}${String(sequence).padStart(2, '0')}`;
 }
 
 export async function createMedicine(data, userId) {

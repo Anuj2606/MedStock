@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { ErrorMessage, Loading } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
+import PasswordInput from '../components/PasswordInput.jsx';
 
 function SuccessMessage({ children }) {
   if (!children) return null;
@@ -145,18 +146,16 @@ export default function Account({ token }) {
             Change password
           </h2>
           <form className="mt-4 flex flex-col gap-4" onSubmit={updatePassword}>
-            <Field
+            <PasswordInput
               label="Current password"
-              type="password"
               autoComplete="current-password"
               required
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
               disabled={changingPassword}
             />
-            <Field
+            <PasswordInput
               label="New password"
-              type="password"
               autoComplete="new-password"
               minLength="8"
               required

@@ -18,12 +18,17 @@ const restockDraftSchema = new mongoose.Schema(
     message: { type: String, required: true, trim: true },
     status: {
       type: String,
-      enum: ['drafted', 'sent'],
+      enum: ['drafted', 'sent', 'dispatched'],
       required: true,
       default: 'drafted',
     },
     createdAt: { type: Date, required: true, default: Date.now },
     sentAt: { type: Date },
+    dispatchedAt: { type: Date },
+    dispatchTokenHash: { type: String, select: false },
+    dispatchTokenExpiresAt: { type: Date, select: false },
+    dispatchTokenReplayHash: { type: String, select: false },
+    dispatchTokenReplayExpiresAt: { type: Date, select: false },
   },
   { versionKey: false },
 );

@@ -49,7 +49,7 @@ async function getExpiring({ days }, userId) {
   return medicines.map(medicineSummary);
 }
 
-async function getLowStock(userId) {
+async function getLowStock(_arguments, userId) {
   const medicines = await Medicine.find({
     userId,
     $expr: { $lte: ['$quantity', '$reorderLevel'] },

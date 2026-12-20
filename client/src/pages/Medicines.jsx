@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
@@ -45,6 +45,16 @@ export default function Medicines({ token }) {
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [suggestionsLoading, setSuggestionsLoading] = useState(false);
+  const [suggestionsError, setSuggestionsError] = useState('');
+  const [batchSuggestionLoading, setBatchSuggestionLoading] = useState(false);
+  const [batchSuggestionError, setBatchSuggestionError] = useState('');
+  const [suggestedBatchNo, setSuggestedBatchNo] = useState('');
+  const lastSuggestedBatchRef = useRef('');
+  const selectedSuggestionNameRef = useRef('');
+  const suggestionInputFocusedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState(null);
@@ -68,6 +78,106 @@ export default function Medicines({ token }) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    const query = form.name.trim();
+    if (selectedSuggestionNameRef.current === query) {
+      selectedSuggestionNameRef.current = '';
+      setSuggestions([]);
+      setSuggestionsLoading(false);
+      setSuggestionsError('');
+      return undefined;
+    }
+    selectedSuggestionNameRef.current = '';
+    if (!formOpen || editingId || query.length < 2) {
+      setSuggestions([]);
+      setSuggestionsOpen(false);
+      setSuggestionsLoading(false);
+      setSuggestionsError('');
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(async () => {
+      setSuggestionsLoading(true);
+      setSuggestionsError('');
+      try {
+        const result = await api(
+          `/medicines/suggest?q=${encodeURIComponent(query)}`,
+          { token, signal: controller.signal },
+        );
+        setSuggestions(result.suggestions);
+        if (suggestionInputFocusedRef.current) setSuggestionsOpen(true);
+      } catch (requestError) {
+        if (!controller.signal.aborted) {
+          setSuggestions([]);
+          setSuggestionsError(requestError.message);
+        }
+      } finally {
+        if (!controller.signal.aborted) setSuggestionsLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [editingId, form.name, formOpen, token]);
+
+  useEffect(() => {
+    const name = form.name.trim();
+    const year = form.expiryDate.slice(0, 4);
+    if (!formOpen || editingId || !name || !/^\d{4}$/.test(year)) {
+      const previousSuggestion = lastSuggestedBatchRef.current;
+      setForm((current) => (
+        current.batchNo === previousSuggestion
+          ? { ...current, batchNo: '' }
+          : current
+      ));
+      setSuggestedBatchNo('');
+      setBatchSuggestionLoading(false);
+      setBatchSuggestionError('');
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const previousSuggestion = lastSuggestedBatchRef.current;
+    setForm((current) => (
+      current.batchNo === previousSuggestion
+        ? { ...current, batchNo: '' }
+        : current
+    ));
+    setSuggestedBatchNo('');
+    const timeout = setTimeout(async () => {
+      setBatchSuggestionLoading(true);
+      setBatchSuggestionError('');
+      try {
+        const result = await api(
+          `/medicines/next-batch?name=${encodeURIComponent(name)}&year=${year}`,
+          { token, signal: controller.signal },
+        );
+        const nextBatchNo = result.batchNo;
+        setForm((current) => (
+          !current.batchNo || current.batchNo === previousSuggestion
+            ? { ...current, batchNo: nextBatchNo }
+            : current
+        ));
+        lastSuggestedBatchRef.current = nextBatchNo;
+        setSuggestedBatchNo(nextBatchNo);
+      } catch (requestError) {
+        if (!controller.signal.aborted) {
+          setBatchSuggestionError(requestError.message);
+        }
+      } finally {
+        if (!controller.signal.aborted) setBatchSuggestionLoading(false);
+      }
+    }, 250);
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [editingId, form.expiryDate, form.name, formOpen, token]);
 
   const enrichedMedicines = useMemo(() => (
     medicines.map((medicine) => ({
@@ -121,6 +231,11 @@ export default function Medicines({ token }) {
   function openAddModal() {
     setEditingId(null);
     setForm(emptyForm());
+    setSuggestions([]);
+    setSuggestionsError('');
+    setBatchSuggestionError('');
+    setSuggestedBatchNo('');
+    lastSuggestedBatchRef.current = '';
     setActionError(null);
     setFormOpen(true);
   }
@@ -129,10 +244,17 @@ export default function Medicines({ token }) {
     setFormOpen(false);
     setEditingId(null);
     setForm(emptyForm());
+    setSuggestions([]);
+    setSuggestionsError('');
+    setBatchSuggestionError('');
+    setSuggestedBatchNo('');
+    lastSuggestedBatchRef.current = '';
     setActionError(null);
   }
 
   function startEdit(medicine) {
+    lastSuggestedBatchRef.current = '';
+    setSuggestedBatchNo('');
     setEditingId(medicine._id);
     setForm(medicineForm(medicine));
     setFormOpen(true);
@@ -142,7 +264,27 @@ export default function Medicines({ token }) {
 
   function clearFields() {
     setForm(emptyForm());
+    setSuggestions([]);
+    setSuggestionsError('');
+    setBatchSuggestionError('');
+    setSuggestedBatchNo('');
+    lastSuggestedBatchRef.current = '';
     setActionError(null);
+  }
+
+  function chooseSuggestion(suggestion) {
+    selectedSuggestionNameRef.current = suggestion.name.trim();
+    setForm((current) => ({
+      ...current,
+      name: suggestion.name,
+      supplierName: suggestion.supplierName || '',
+      supplierPhone: suggestion.supplierPhone || '',
+      supplierEmail: suggestion.supplierEmail || '',
+      reorderLevel: String(suggestion.reorderLevel ?? 10),
+    }));
+    setSuggestions([]);
+    setSuggestionsOpen(false);
+    setSuggestionsError('');
   }
 
   async function submit(event) {
@@ -165,6 +307,9 @@ export default function Medicines({ token }) {
       setNotice(editingId ? 'Medicine batch updated.' : 'Medicine batch added.');
       setEditingId(null);
       setForm(emptyForm());
+      setSuggestions([]);
+      setSuggestedBatchNo('');
+      lastSuggestedBatchRef.current = '';
       setFormOpen(false);
       await load();
     } catch (requestError) {
@@ -452,14 +597,90 @@ export default function Medicines({ token }) {
             </div>
 
             <form className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={submit}>
-              <Field
-                label="Medicine name"
-                name="name"
-                placeholder="e.g. Amoxicillin 500mg"
-                required
-                value={form.name}
-                onChange={updateField}
-              />
+              {editingId ? (
+                <Field
+                  label="Medicine name"
+                  name="name"
+                  placeholder="e.g. Amoxicillin 500mg"
+                  required
+                  value={form.name}
+                  onChange={updateField}
+                />
+              ) : (
+                <div className="relative flex flex-col gap-1.5 sm:col-span-2 lg:col-span-2">
+                  <label htmlFor="medicine-name" className="font-label text-label-lg text-on-surface">
+                    Medicine name
+                  </label>
+                  <input
+                    id="medicine-name"
+                    className="input-control"
+                    name="name"
+                    placeholder="e.g. Amoxicillin 500mg"
+                    autoComplete="off"
+                    required
+                    value={form.name}
+                    aria-autocomplete="list"
+                    aria-expanded={suggestionsOpen}
+                    aria-controls="medicine-name-suggestions"
+                    onChange={(event) => {
+                      updateField(event);
+                      setSuggestionsOpen(event.target.value.trim().length >= 2);
+                    }}
+                    onFocus={() => {
+                      suggestionInputFocusedRef.current = true;
+                      if (form.name.trim().length >= 2) setSuggestionsOpen(true);
+                    }}
+                    onBlur={() => {
+                      suggestionInputFocusedRef.current = false;
+                      setSuggestionsOpen(false);
+                    }}
+                  />
+                  <span className="font-body text-label-sm text-on-surface-variant">
+                    Type at least 2 characters to search your saved medicine names.
+                  </span>
+                  {suggestionsOpen && (
+                    <div
+                      id="medicine-name-suggestions"
+                      role="listbox"
+                      className="absolute inset-x-0 top-full z-20 mt-1 max-h-48 overflow-y-auto rounded-md border border-outline-variant bg-surface-container-lowest p-1 shadow-lg"
+                    >
+                      {suggestions.map((suggestion) => (
+                        <button
+                          key={suggestion.name.toLowerCase()}
+                          type="button"
+                          role="option"
+                          aria-selected="false"
+                          className="w-full rounded px-2.5 py-2 text-left font-body text-body-md text-on-surface hover:bg-surface-container-low focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={() => chooseSuggestion(suggestion)}
+                        >
+                          <span className="block">{suggestion.name}</span>
+                          {suggestion.supplierName && (
+                            <span className="block text-label-sm text-on-surface-variant">
+                              {suggestion.supplierName}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                      {suggestionsLoading && (
+                        <p className="px-2.5 py-2 text-label-sm text-on-surface-variant" role="status">
+                          Finding medicine names…
+                        </p>
+                      )}
+                      {!suggestionsLoading && !suggestionsError && suggestions.length === 0 && (
+                        <p className="px-2.5 py-2 text-label-sm text-on-surface-variant">
+                          No matching medicine names.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  {suggestionsError && (
+                    <p className="font-body text-label-sm text-error" role="alert">
+                      Could not load suggestions: {suggestionsError}. You can enter the name manually.
+                    </p>
+                  )}
+                </div>
+              )}
               <Field
                 label="Batch number"
                 name="batchNo"
@@ -468,7 +689,20 @@ export default function Medicines({ token }) {
                 required
                 value={form.batchNo}
                 onChange={updateField}
+                hint={form.batchNo === suggestedBatchNo && suggestedBatchNo
+                  ? 'Suggested, you can change it.'
+                  : undefined}
               />
+              {batchSuggestionLoading && (
+                <p className="font-body text-label-sm text-on-surface-variant sm:col-span-2 lg:col-span-4" role="status">
+                  Finding a batch number…
+                </p>
+              )}
+              {batchSuggestionError && (
+                <p className="font-body text-label-sm text-error sm:col-span-2 lg:col-span-4" role="alert">
+                  Could not suggest a batch number: {batchSuggestionError}. You can enter one manually.
+                </p>
+              )}
               <Field
                 label="Quantity"
                 name="quantity"
@@ -505,6 +739,7 @@ export default function Medicines({ token }) {
                 label="Supplier name"
                 name="supplierName"
                 placeholder="e.g. MedPlus Distributors"
+                className="sm:col-span-2 lg:col-span-2"
                 value={form.supplierName}
                 onChange={updateField}
               />
@@ -532,7 +767,7 @@ export default function Medicines({ token }) {
 
               <div className="flex items-center gap-2 pt-2 sm:col-span-2 lg:col-span-4">
                 <button className="button-primary" type="submit" disabled={saving}>
-                  {saving ? 'Saving…' : editingId ? 'Save changes' : 'Save medicine'}
+                  {saving ? 'Saving…' : editingId ? 'Save changes' : 'Add medicine'}
                 </button>
                 <button
                   type="button"
