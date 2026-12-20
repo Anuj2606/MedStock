@@ -2,17 +2,19 @@ import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
 
-export default function Restock({ token, draftId }) {
+export default function Restock({ token, draftId, initialMedicineId = '' }) {
   const [medicines, setMedicines] = useState([]);
-  const [medicineId, setMedicineId] = useState('');
-  const [quantity, setQuantity] = useState('1');
+  const [medicineId, setMedicineId] = useState(initialMedicineId);
+  const [quantity, setQuantity] = useState('30');
   const [channel, setChannel] = useState('email');
   const [draft, setDraft] = useState(null);
   const [message, setMessage] = useState('');
   const [editingMessage, setEditingMessage] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState('');
   const [linkOpened, setLinkOpened] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [savingMessage, setSavingMessage] = useState(false);
@@ -28,17 +30,20 @@ export default function Restock({ token, draftId }) {
     try {
       const result = await api('/medicines', { token });
       setMedicines(result.medicines);
-      setMedicineId((current) =>
-        result.medicines.some((medicine) => medicine._id === current)
+      setMedicineId((current) => {
+        if (initialMedicineId && result.medicines.some((m) => m._id === initialMedicineId)) {
+          return initialMedicineId;
+        }
+        return result.medicines.some((m) => m._id === current)
           ? current
-          : result.medicines[0]?._id || '',
-      );
+          : result.medicines[0]?._id || '';
+      });
     } catch (requestError) {
       setError(requestError);
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, initialMedicineId]);
 
   useEffect(() => {
     load();
@@ -62,7 +67,7 @@ export default function Restock({ token, draftId }) {
         setWhatsappLink('');
         setLinkOpened(false);
         setNotice(
-          `Doosey created this ${savedDraft.channel === 'email' ? 'email' : 'WhatsApp'} draft. Nothing has been sent; review or edit the message below.`,
+          `Doosey created this ${savedDraft.channel === 'email' ? 'email' : 'WhatsApp'} draft. Nothing has been sent.`,
         );
       })
       .catch((requestError) => {
@@ -101,10 +106,10 @@ export default function Restock({ token, draftId }) {
     }
   }
 
-  async function deliver({ opened = false } = {}) {
+  async function deliver({ opened = false, targetChannel = channel } = {}) {
     if (!draft || editingMessage) return;
-    if (channel === 'email' && !window.confirm('Send this email restock request now?')) return;
-    if (channel === 'whatsapp' && opened && !window.confirm('Confirm that you opened WhatsApp for this draft?')) return;
+    if (targetChannel === 'email' && !window.confirm('Send this email restock request now?')) return;
+    if (targetChannel === 'whatsapp' && opened && !window.confirm('Confirm that you opened WhatsApp for this draft?')) return;
 
     setSending(true);
     setActionError(null);
@@ -113,7 +118,7 @@ export default function Restock({ token, draftId }) {
       const result = await api(`/restock/drafts/${draft._id}/send`, {
         token,
         method: 'POST',
-        body: channel === 'whatsapp' && opened
+        body: targetChannel === 'whatsapp' && opened
           ? { confirm: true, opened: true }
           : { confirm: true },
       });
@@ -156,172 +161,308 @@ export default function Restock({ token, draftId }) {
     }
   }
 
+  function copyMessage() {
+    if (!message) return;
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(message).catch(() => {});
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  }
+
   const selected = medicines.find((medicine) => medicine._id === medicineId);
+  const draftMedicine = draft
+    ? medicines.find((medicine) => medicine._id === draft.medicineId) || selected
+    : null;
+
+  const supplierSummary = selected
+    ? [selected.supplierName, selected.supplierEmail, selected.supplierPhone]
+      .filter(Boolean)
+      .join(' · ') || 'No supplier contact on file'
+    : '';
 
   return (
-    <section className="space-y-6">
-      <div>
-        <p className="text-sm font-medium text-leaf">Supplier follow-up</p>
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      {/* Compact Page Header */}
+      <section className="flex shrink-0 items-baseline gap-x-3 gap-y-0.5">
         <h1 className="page-title">Restock</h1>
-        <p className="mt-2 max-w-2xl text-sm text-muted">Create a draft first. Email is only sent after confirmation; WhatsApp opens as a link.</p>
+        <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
+          Create supplier drafts. Nothing is sent until you confirm.
+        </p>
+      </section>
+
+      <div className="shrink-0 empty:hidden">
+        <ErrorMessage error={error} />
+        {loadingDraft && <Loading label="Loading saved restock draft…" />}
       </div>
 
-      <ErrorMessage error={error} />
-      {loadingDraft && <Loading label="Loading saved restock draft…" />}
-      <article className="surface-card max-w-3xl">
-        {loading ? <Loading label="Loading medicines…" /> : medicines.length === 0 ? (
-          <EmptyState>Add medicines before creating restock drafts.</EmptyState>
-        ) : (
-          <form className="grid gap-4 sm:grid-cols-2" onSubmit={createDraft}>
-            <label className="block space-y-1.5 sm:col-span-2">
-              <span className="text-sm font-medium text-ink">Medicine batch</span>
-              <select
-                className="input-control"
-                required
-                value={medicineId}
-                onChange={(event) => setMedicineId(event.target.value)}
+      <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 overflow-hidden lg:grid-cols-12">
+        {/* Left: Create Draft Form (5 cols) */}
+        <section className="flex min-h-0 flex-col rounded-lg border border-outline-variant bg-surface-container-lowest p-4 shadow-sm lg:col-span-5">
+          <h2 className="font-headline text-[18px] font-semibold text-on-surface">
+            Prepare draft
+          </h2>
+
+          {loading ? (
+            <Loading label="Loading medicines…" />
+          ) : medicines.length === 0 ? (
+            <EmptyState>Add medicines before creating restock drafts.</EmptyState>
+          ) : (
+            <form className="mt-4 flex min-h-0 flex-1 flex-col gap-3.5" onSubmit={createDraft}>
+              <label className="flex flex-col gap-1">
+                <span className="font-label text-label-lg text-on-surface">Medicine batch</span>
+                <select
+                  className="input-control"
+                  required
+                  value={medicineId}
+                  onChange={(event) => setMedicineId(event.target.value)}
+                >
+                  {medicines.map((medicine) => (
+                    <option value={medicine._id} key={medicine._id}>
+                      {medicine.name} · {medicine.batchNo} · stock {medicine.quantity}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <Field
+                  label="Quantity to request"
+                  type="number"
+                  min="1"
+                  step="1"
+                  mono
+                  required
+                  value={quantity}
+                  onChange={(event) => setQuantity(event.target.value)}
+                />
+
+                <label className="flex flex-col gap-1.5">
+                  <span className="font-label text-label-lg text-on-surface">Channel</span>
+                  <select
+                    className="input-control"
+                    value={channel}
+                    onChange={(event) => {
+                      setChannel(event.target.value);
+                      setDraft(null);
+                      setMessage('');
+                      setEditingMessage(false);
+                      setWhatsappLink('');
+                      setLinkOpened(false);
+                      setActionError(null);
+                      setNotice('');
+                    }}
+                  >
+                    <option value="email">Email</option>
+                    <option value="whatsapp">WhatsApp</option>
+                  </select>
+                </label>
+              </div>
+
+              {selected && (
+                <div className="rounded-md bg-surface-container-low px-3 py-2 font-body text-[13px] text-on-surface-variant">
+                  Supplier: {supplierSummary}
+                </div>
+              )}
+
+              <button
+                className="button-primary mt-auto w-full"
+                type="submit"
+                disabled={creating || !medicineId}
               >
-                {medicines.map((medicine) => (
-                  <option value={medicine._id} key={medicine._id}>
-                    {medicine.name} · {medicine.batchNo} · stock {medicine.quantity}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Field
-              label="Quantity to request"
-              type="number"
-              min="1"
-              step="1"
-              required
-              value={quantity}
-              onChange={(event) => setQuantity(event.target.value)}
-            />
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-ink">Channel</span>
-              <select className="input-control" value={channel} onChange={(event) => {
-                setChannel(event.target.value);
-                setDraft(null);
-                setMessage('');
-                setEditingMessage(false);
-                setWhatsappLink('');
-                setLinkOpened(false);
-                setActionError(null);
-              }}>
-                <option value="email">Email</option>
-                <option value="whatsapp">WhatsApp</option>
-              </select>
-            </label>
-            {selected && (
-              <p className="text-xs text-muted sm:col-span-2">
-                Supplier: {channel === 'email'
-                  ? selected.supplierEmail || 'No email on file'
-                  : selected.supplierPhone || 'No phone on file'}
+                <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                  edit_document
+                </span>
+                <span>{creating ? 'Creating draft…' : 'Create restock draft'}</span>
+              </button>
+            </form>
+          )}
+        </section>
+
+        {/* Right: Draft Review & Confirmation Gate (7 cols) */}
+        <section className="flex min-h-0 flex-col rounded-lg border border-outline-variant bg-surface-container-lowest p-4 shadow-sm lg:col-span-7">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-surface-container-high pb-3">
+            <div className="min-w-0">
+              <h2 className="font-headline text-[18px] font-semibold text-on-surface">
+                Draft review
+              </h2>
+              <p className="truncate font-body text-label-sm text-on-surface-variant">
+                {draft
+                  ? `${draftMedicine?.name || 'Medicine'} · ${draft.quantity} unit${draft.quantity === 1 ? '' : 's'}${draftMedicine?.supplierName ? ` · ${draftMedicine.supplierName}` : ''}`
+                  : 'Create a restock draft on the left to review and confirm.'}
+              </p>
+            </div>
+            {draft ? (
+              draft.status === 'sent' ? (
+                <StatusBadge variant="healthy">Sent</StatusBadge>
+              ) : (
+                <StatusBadge variant="expiring" icon="lock">
+                  Nothing has been sent
+                </StatusBadge>
+              )
+            ) : (
+              <StatusBadge variant="neutral" icon="lock">
+                No active draft
+              </StatusBadge>
+            )}
+          </div>
+
+          <div className="mt-2 shrink-0 space-y-2 empty:hidden">
+            <ErrorMessage error={actionError} />
+            {notice && (
+              <p
+                className="rounded-md border border-success/30 bg-success-container px-3 py-1.5 font-label text-label-sm text-on-success-container"
+                role="status"
+              >
+                {notice}
               </p>
             )}
-            <div className="sm:col-span-2">
-              <button className="button-primary" type="submit" disabled={creating || !medicineId}>
-                {creating ? 'Creating draft…' : 'Create draft'}
-              </button>
-            </div>
-          </form>
-        )}
-      </article>
+          </div>
 
-      <ErrorMessage error={actionError} />
-      {notice && <p className="text-sm font-medium text-leaf" role="status">{notice}</p>}
-      {draft && (
-        <article className="surface-card max-w-3xl">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-semibold text-ink">Restock draft</h2>
-              <p className="mt-1 text-sm text-muted">
-                {draft.channel === 'email' ? 'Email' : 'WhatsApp'} · {draft.status}
+          {!draft ? (
+            <div className="flex flex-1 flex-col items-center justify-center text-center">
+              <span
+                className="material-symbols-outlined text-[36px] text-outline"
+                aria-hidden="true"
+              >
+                edit_document
+              </span>
+              <p className="mt-2 font-title text-title-md text-on-surface">
+                Ready to prepare a restock draft
+              </p>
+              <p className="mt-1 max-w-sm font-body text-body-md text-on-surface-variant">
+                Pick a batch, quantity, and channel on the left. You can edit the drafted message before confirming.
               </p>
             </div>
-            <span className="rounded-full bg-mint px-3 py-1 text-xs font-semibold capitalize text-leaf">{draft.status}</span>
-          </div>
-          {editingMessage ? (
-            <label className="mt-5 block space-y-1.5">
-              <span className="text-sm font-medium text-ink">Message</span>
-              <textarea
-                className="input-control min-h-40 resize-y"
-                value={message}
-                onChange={(event) => setMessage(event.target.value)}
-                required
-                autoFocus
-              />
-            </label>
           ) : (
-            <pre className="mt-5 whitespace-pre-wrap rounded-xl bg-canvas p-4 font-sans text-sm leading-6 text-ink">{draft.message}</pre>
-          )}
+            <>
+              <div className="mt-3 flex min-h-0 flex-1 flex-col gap-2">
+                <div className="flex shrink-0 items-center justify-between gap-2">
+                  <label
+                    htmlFor="draft-message"
+                    className="font-label text-label-lg text-on-surface"
+                  >
+                    Drafted message
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    {draft.status !== 'sent' && !editingMessage && (
+                      <button
+                        type="button"
+                        className="button-small"
+                        onClick={() => {
+                          setMessage(draft.message);
+                          setActionError(null);
+                          setEditingMessage(true);
+                        }}
+                        disabled={sending || savingMessage}
+                      >
+                        <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                          edit
+                        </span>
+                        <span>Edit</span>
+                      </button>
+                    )}
+                    <button type="button" onClick={copyMessage} className="button-small">
+                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                        content_copy
+                      </span>
+                      <span>{copied ? 'Copied' : 'Copy'}</span>
+                    </button>
+                  </div>
+                </div>
 
-          {draft.status !== 'sent' && !editingMessage && (
-            <button
-              className="button-secondary mt-5"
-              type="button"
-              onClick={() => {
-                setMessage(draft.message);
-                setActionError(null);
-                setEditingMessage(true);
-              }}
-              disabled={sending || savingMessage}
-            >
-              Edit message
-            </button>
+                <textarea
+                  id="draft-message"
+                  readOnly={!editingMessage}
+                  value={message}
+                  onChange={(event) => setMessage(event.target.value)}
+                  className={`min-h-0 w-full flex-1 resize-none rounded-md border border-outline-variant p-3.5 font-body text-body-md text-on-surface focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20 ${
+                    editingMessage ? 'bg-surface-container-lowest' : 'bg-surface-container-low'
+                  }`}
+                />
+              </div>
+
+              {draft.status !== 'sent' && editingMessage && (
+                <div className="mt-3 flex shrink-0 gap-2 border-t border-surface-container-high pt-3">
+                  <button
+                    className="button-primary"
+                    type="button"
+                    onClick={saveMessage}
+                    disabled={savingMessage || !message.trim()}
+                  >
+                    {savingMessage ? 'Saving…' : 'Save draft'}
+                  </button>
+                  <button
+                    className="button-secondary py-2"
+                    type="button"
+                    onClick={() => {
+                      setMessage(draft.message);
+                      setEditingMessage(false);
+                      setActionError(null);
+                    }}
+                    disabled={savingMessage}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {draft.status !== 'sent' && !editingMessage && (
+                <div className="mt-3 grid shrink-0 grid-cols-1 gap-2.5 border-t border-surface-container-high pt-3 sm:grid-cols-2">
+                  {draft.channel === 'email' ? (
+                    <button
+                      type="button"
+                      onClick={() => deliver({ targetChannel: 'email' })}
+                      disabled={sending}
+                      className="button-primary sm:col-span-2"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        mail
+                      </span>
+                      <span>{sending ? 'Sending email…' : 'Confirm & send email'}</span>
+                    </button>
+                  ) : !whatsappLink ? (
+                    <button
+                      type="button"
+                      onClick={() => deliver({ targetChannel: 'whatsapp' })}
+                      disabled={sending}
+                      className="button-outline-primary sm:col-span-2"
+                    >
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        chat
+                      </span>
+                      <span>{sending ? 'Preparing link…' : 'Open WhatsApp link'}</span>
+                    </button>
+                  ) : (
+                    <>
+                      <a
+                        className="button-outline-primary"
+                        href={whatsappLink}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={() => setLinkOpened(true)}
+                      >
+                        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                          chat
+                        </span>
+                        <span>Open WhatsApp</span>
+                      </a>
+                      <button
+                        className="button-primary"
+                        type="button"
+                        onClick={() => deliver({ opened: true, targetChannel: 'whatsapp' })}
+                        disabled={sending || !linkOpened}
+                      >
+                        <span>{sending ? 'Confirming…' : 'I opened WhatsApp'}</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </>
           )}
-          {draft.status !== 'sent' && editingMessage && (
-            <div className="mt-5 flex flex-wrap gap-3">
-              <button className="button-primary" type="button" onClick={saveMessage} disabled={savingMessage || !message.trim()}>
-                {savingMessage ? 'Saving…' : 'Save draft'}
-              </button>
-              <button
-                className="button-secondary"
-                type="button"
-                onClick={() => {
-                  setMessage(draft.message);
-                  setEditingMessage(false);
-                  setActionError(null);
-                }}
-                disabled={savingMessage}
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-          {draft.status !== 'sent' && draft.channel === 'email' && !editingMessage && (
-            <button className="button-primary mt-5" type="button" onClick={() => deliver()} disabled={sending}>
-              {sending ? 'Sending email…' : 'Confirm and send email'}
-            </button>
-          )}
-          {draft.status !== 'sent' && draft.channel === 'whatsapp' && !whatsappLink && !editingMessage && (
-            <button className="button-primary mt-5" type="button" onClick={() => deliver()} disabled={sending}>
-              {sending ? 'Preparing link…' : 'Get WhatsApp link'}
-            </button>
-          )}
-          {draft.status !== 'sent' && whatsappLink && !editingMessage && (
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <a
-                className="button-primary inline-flex"
-                href={whatsappLink}
-                target="_blank"
-                rel="noreferrer"
-                onClick={() => setLinkOpened(true)}
-              >
-                Open WhatsApp
-              </a>
-              <button
-                className="button-secondary"
-                type="button"
-                onClick={() => deliver({ opened: true })}
-                disabled={sending || !linkOpened}
-              >
-                {sending ? 'Confirming…' : 'I opened WhatsApp'}
-              </button>
-            </div>
-          )}
-        </article>
-      )}
-    </section>
+        </section>
+      </div>
+    </div>
   );
 }

@@ -1,17 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
 import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
+import Pagination from '../components/Pagination.jsx';
+import StatusBadge from '../components/StatusBadge.jsx';
+import {
+  formatIsoDate,
+  formatIstShortTime,
+  formatIstTimestamp,
+  getBatchStatus,
+} from '../utils/batchStatus.js';
 
-export default function Sales({ token }) {
+const HISTORY_PAGE_SIZE = 7;
+
+export default function Sales({ token, initialMedicineId = '' }) {
   const [medicines, setMedicines] = useState([]);
   const [sales, setSales] = useState([]);
-  const [medicineId, setMedicineId] = useState('');
+  const [medicineId, setMedicineId] = useState(initialMedicineId);
   const [quantity, setQuantity] = useState('1');
   const [soldBy, setSoldBy] = useState('Owner');
   const [activeTab, setActiveTab] = useState('record');
+  const [historyPage, setHistoryPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [returningId, setReturningId] = useState(null);
   const [error, setError] = useState(null);
   const [historyError, setHistoryError] = useState(null);
   const [actionError, setActionError] = useState(null);
@@ -23,17 +35,20 @@ export default function Sales({ token }) {
     try {
       const result = await api('/medicines', { token });
       setMedicines(result.medicines);
-      setMedicineId((current) =>
-        result.medicines.some((medicine) => medicine._id === current)
+      setMedicineId((current) => {
+        if (initialMedicineId && result.medicines.some((m) => m._id === initialMedicineId)) {
+          return initialMedicineId;
+        }
+        return result.medicines.some((m) => m._id === current)
           ? current
-          : result.medicines[0]?._id || '',
-      );
+          : result.medicines[0]?._id || '';
+      });
     } catch (requestError) {
       setError(requestError);
     } finally {
       setLoading(false);
     }
-  }, [token]);
+  }, [token, initialMedicineId]);
 
   useEffect(() => {
     load();
@@ -56,8 +71,31 @@ export default function Sales({ token }) {
     loadHistory();
   }, [loadHistory]);
 
+  const selected = medicines.find((medicine) => medicine._id === medicineId);
+  const selectedStatus = selected ? getBatchStatus(selected) : null;
+
+  const eligibleTotal = useMemo(() => {
+    if (!selected) return 0;
+    return medicines
+      .filter((m) => m.name === selected.name && getBatchStatus(m).kind !== 'expired')
+      .reduce((total, m) => total + m.quantity, 0);
+  }, [medicines, selected]);
+
+  const qtyNumber = Number(quantity || 0);
+  const isExpiredSelected = selectedStatus?.kind === 'expired';
+  const exceedsEligible = Boolean(selected && !isExpiredSelected && qtyNumber > eligibleTotal);
+  const saleBlocked = isExpiredSelected || exceedsEligible;
+
+  const historyTotalPages = Math.max(1, Math.ceil(sales.length / HISTORY_PAGE_SIZE));
+  const safeHistoryPage = Math.min(historyPage, historyTotalPages);
+  const visibleSales = sales.slice(
+    (safeHistoryPage - 1) * HISTORY_PAGE_SIZE,
+    safeHistoryPage * HISTORY_PAGE_SIZE,
+  );
+
   async function submit(event) {
     event.preventDefault();
+    if (saleBlocked) return;
     setSaving(true);
     setActionError(null);
     setNotice('');
@@ -67,7 +105,9 @@ export default function Sales({ token }) {
         method: 'POST',
         body: { medicineId, quantity: Number(quantity), soldBy: soldBy.trim() },
       });
-      setNotice(`Sale recorded: ${result.sale.quantity} unit${result.sale.quantity === 1 ? '' : 's'} across ${result.sale.allocations.length} batch${result.sale.allocations.length === 1 ? '' : 'es'}.`);
+      setNotice(
+        `Sale recorded: ${result.sale.quantity} unit${result.sale.quantity === 1 ? '' : 's'} across ${result.sale.allocations.length} batch${result.sale.allocations.length === 1 ? '' : 'es'}.`,
+      );
       setQuantity('1');
       await load();
       await loadHistory();
@@ -78,151 +118,426 @@ export default function Sales({ token }) {
     }
   }
 
-  const selected = medicines.find((medicine) => medicine._id === medicineId);
+  async function restoreStock(sale) {
+    if (!window.confirm(`Restore stock for ${sale.medicineName || 'this sale'} (${sale.quantity} unit${sale.quantity === 1 ? '' : 's'})?`)) {
+      return;
+    }
+    setReturningId(sale._id);
+    setHistoryError(null);
+    try {
+      await api(`/sales/${sale._id}/return`, { token, method: 'POST' });
+      await Promise.all([load(), loadHistory()]);
+    } catch (requestError) {
+      setHistoryError(requestError);
+    } finally {
+      setReturningId(null);
+    }
+  }
+
+  const latestSale = sales[0] || null;
+  const latestBatchSummary = latestSale?.batchDetails
+    ?.map(({ batchNo }) => batchNo)
+    .join(', ');
+
+  const previewBadgeLabel = selectedStatus
+    ? selectedStatus.kind === 'expiring'
+      ? `${selectedStatus.label} · Sell first`
+      : selectedStatus.label
+    : '';
 
   return (
-    <section className="space-y-6">
-      <div>
-        <p className="text-sm font-medium text-leaf">Point of sale</p>
-        <h1 className="page-title">Sales</h1>
-        <p className="mt-2 max-w-2xl text-sm text-muted">Stock is deducted from the earliest-expiring eligible batches first.</p>
-      </div>
-      <div className="flex gap-2" role="tablist" aria-label="Sales sections">
-        <button
-          className={activeTab === 'record' ? 'button-primary' : 'button-secondary'}
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'record'}
-          onClick={() => setActiveTab('record')}
-        >
-          Record sale
-        </button>
-        <button
-          className={activeTab === 'history' ? 'button-primary' : 'button-secondary'}
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'history'}
-          onClick={() => setActiveTab('history')}
-        >
-          Sale history
-        </button>
-      </div>
-      {activeTab === 'record' && (
-        <>
-          <ErrorMessage error={error} />
-          <article className="surface-card max-w-2xl">
-        {loading ? <Loading label="Loading medicines…" /> : medicines.length === 0 ? (
-          <EmptyState>Add medicines before recording a sale.</EmptyState>
-        ) : (
-          <form className="space-y-5" onSubmit={submit}>
-            <label className="block space-y-1.5">
-              <span className="text-sm font-medium text-ink">Medicine batch</span>
-              <select
-                className="input-control"
-                required
-                value={medicineId}
-                onChange={(event) => setMedicineId(event.target.value)}
-              >
-                {medicines.map((medicine) => (
-                  <option value={medicine._id} key={medicine._id}>
-                    {medicine.name} · {medicine.batchNo} · {medicine.quantity} in stock · expires {medicine.expiryDate.slice(0, 10)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {selected && (
-              <div className="rounded-xl bg-canvas px-4 py-3 text-sm text-muted">
-                Available in selected batch: <span className="font-semibold text-ink">{selected.quantity}</span>.
-                The sale may use other non-expired batches of this medicine according to FEFO.
-              </div>
-            )}
-            <label className="block max-w-xs space-y-1.5">
-              <span className="text-sm font-medium text-ink">Sold by</span>
-              <input
-                className="input-control"
-                type="text"
-                maxLength="100"
-                required
-                value={soldBy}
-                onChange={(event) => setSoldBy(event.target.value)}
-              />
-            </label>
-            <label className="block max-w-xs space-y-1.5">
-              <span className="text-sm font-medium text-ink">Quantity to sell</span>
-              <input
-                className="input-control"
-                type="number"
-                min="1"
-                step="1"
-                required
-                value={quantity}
-                onChange={(event) => setQuantity(event.target.value)}
-              />
-            </label>
-            <ErrorMessage error={actionError} />
-            {notice && <p className="text-sm font-medium text-leaf" role="status">{notice}</p>}
-            <button className="button-primary" type="submit" disabled={saving || !medicineId}>
-              {saving ? 'Recording sale…' : 'Record sale'}
-            </button>
-          </form>
-        )}
-          </article>
-          <button className="button-secondary" type="button" onClick={load} disabled={loading}>
-            {loading ? 'Refreshing…' : 'Refresh stock'}
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
+      {/* Compact Page Header */}
+      <section className="flex shrink-0 items-center justify-between gap-3">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <h1 className="page-title">Sales</h1>
+          <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
+            Record sales using earliest-expiring stock first.
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2" role="tablist" aria-label="Sales sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'record'}
+            onClick={() => setActiveTab('record')}
+            className={activeTab === 'record'
+              ? 'rounded-md bg-primary px-3.5 py-1.5 font-label text-label-lg text-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
+              : 'rounded-md border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 font-label text-label-lg text-on-surface transition-colors duration-state-change hover:bg-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'}
+          >
+            Record sale
           </button>
-        </>
-      )}
-      {activeTab === 'history' && (
-        <article className="surface-card overflow-hidden p-0">
-          <div className="flex items-center justify-between gap-3 px-5 py-4">
-            <div>
-              <h2 className="font-semibold text-ink">Sale history</h2>
-              <p className="mt-1 text-xs text-muted">Showing all recorded sales, newest first.</p>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'history'}
+            onClick={() => setActiveTab('history')}
+            className={activeTab === 'history'
+              ? 'rounded-md bg-primary px-3.5 py-1.5 font-label text-label-lg text-on-primary transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
+              : 'rounded-md border border-outline-variant bg-surface-container-lowest px-3.5 py-1.5 font-label text-label-lg text-on-surface transition-colors duration-state-change hover:bg-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'}
+          >
+            Sale history ({sales.length})
+          </button>
+        </div>
+      </section>
+
+      {activeTab === 'record' && (
+        <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 overflow-hidden lg:grid-cols-12">
+          {/* Counter Checkout Card (7 cols) */}
+          <section className="flex min-h-0 flex-col rounded-lg border border-outline-variant bg-surface-container-lowest p-4 shadow-sm lg:col-span-7">
+            <h2 className="font-headline text-[18px] font-semibold text-on-surface">
+              Counter checkout
+            </h2>
+            <p className="font-body text-body-md text-on-surface-variant">
+              Check stock and expiry before confirming.
+            </p>
+
+            <div className="mt-2 empty:hidden">
+              <ErrorMessage error={error} />
             </div>
-            <button className="button-secondary" type="button" onClick={loadHistory} disabled={historyLoading}>
-              {historyLoading ? 'Refreshing…' : 'Refresh'}
-            </button>
-          </div>
-          <div className="px-5"><ErrorMessage error={historyError} /></div>
-          {historyLoading && sales.length === 0 ? <div className="px-5"><Loading label="Loading sale history…" /></div> : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] text-left text-sm">
-                <thead className="border-y border-slate-100 bg-slate-50 text-xs uppercase tracking-wide text-muted">
-                  <tr>
-                    <th className="px-5 py-3 font-medium">When</th>
-                    <th className="px-4 py-3 font-medium">Medicine / batch</th>
-                    <th className="px-4 py-3 font-medium">Quantity</th>
-                    <th className="px-4 py-3 font-medium">Sold by</th>
-                    <th className="px-5 py-3 font-medium">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {sales.map((sale) => (
-                    <tr key={sale._id}>
-                      <td className="px-5 py-4 text-ink">
-                        {new Date(sale.soldAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}
-                      </td>
-                      <td className="px-4 py-4">
-                        <p className="font-medium text-ink">{sale.medicineName || 'Medicine record unavailable'}</p>
-                        <p className="mt-1 text-xs text-muted">
-                          {sale.batchDetails?.map(({ batchNo, quantity: batchQuantity }) =>
-                            `${batchNo} (${batchQuantity})`).join(', ') || 'Batch details unavailable'}
+
+            {loading ? (
+              <Loading label="Loading medicines…" />
+            ) : medicines.length === 0 ? (
+              <EmptyState>Add medicines before recording a sale.</EmptyState>
+            ) : (
+              <form className="mt-4 flex min-h-0 flex-1 flex-col gap-3.5" onSubmit={submit}>
+                <label className="flex flex-col gap-1">
+                  <span className="font-label text-label-lg text-on-surface">Medicine batch</span>
+                  <select
+                    className="input-control"
+                    required
+                    value={medicineId}
+                    onChange={(event) => {
+                      setMedicineId(event.target.value);
+                      setActionError(null);
+                      setNotice('');
+                    }}
+                  >
+                    {medicines.map((medicine) => {
+                      const status = getBatchStatus(medicine);
+                      const expText = status.kind === 'expired'
+                        ? `EXPIRED ${formatIsoDate(medicine.expiryDate)}`
+                        : `expires ${formatIsoDate(medicine.expiryDate)}`;
+                      return (
+                        <option value={medicine._id} key={medicine._id}>
+                          {medicine.name} · {medicine.batchNo} · {medicine.quantity} in stock · {expText}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </label>
+
+                {selected && selectedStatus && (
+                  <div className="rounded-lg border border-outline-variant bg-surface-container-low px-4 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-label text-[11px] uppercase text-on-surface-variant">
+                        Batch details
+                      </span>
+                      <StatusBadge variant={selectedStatus.kind} icon={null}>
+                        {previewBadgeLabel}
+                      </StatusBadge>
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-4">
+                      <div>
+                        <p className="font-body text-label-sm text-on-surface-variant">
+                          Available stock
                         </p>
-                      </td>
-                      <td className="px-4 py-4 text-ink">{sale.quantity}</td>
-                      <td className="px-4 py-4 text-ink">{sale.soldBy}</td>
-                      <td className="px-5 py-4 capitalize text-ink">{sale.status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {!historyLoading && sales.length === 0 && (
-                <div className="px-5"><EmptyState>No sales recorded yet.</EmptyState></div>
+                        <p className="font-mono text-title-md tabular-nums text-on-surface">
+                          {selected.quantity} units
+                        </p>
+                      </div>
+                      <div>
+                        <p className="font-body text-label-sm text-on-surface-variant">
+                          Expiry date
+                        </p>
+                        <p className="font-mono text-title-md tabular-nums text-on-surface">
+                          {formatIsoDate(selected.expiryDate)}
+                        </p>
+                      </div>
+                    </div>
+                    {!isExpiredSelected && qtyNumber > selected.quantity && !exceedsEligible && (
+                      <p className="mt-2 border-t border-outline-variant/60 pt-2 font-body text-label-sm text-on-surface-variant">
+                        FEFO will allocate across other non-expired batches ({eligibleTotal} units total eligible).
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {saleBlocked && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded-md border border-error bg-error-container px-3.5 py-2.5 text-on-error-container"
+                  >
+                    <span className="material-symbols-outlined shrink-0 text-[18px]" aria-hidden="true">
+                      block
+                    </span>
+                    <div className="text-body-md">
+                      <p className="font-label text-label-sm">Sale blocked</p>
+                      <p className="font-body text-[13px]">
+                        {isExpiredSelected
+                          ? `This batch expired ${Math.abs(selectedStatus.daysLeft)} day${Math.abs(selectedStatus.daysLeft) === 1 ? '' : 's'} ago and cannot be sold.`
+                          : `Requested quantity (${qtyNumber}) exceeds available non-expired stock (${eligibleTotal} units).`}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1">
+                    <span className="font-label text-label-lg text-on-surface">
+                      Quantity to sell
+                    </span>
+                    <input
+                      className="input-control-mono tabular-nums"
+                      type="number"
+                      min="1"
+                      step="1"
+                      required
+                      value={quantity}
+                      onChange={(event) => setQuantity(event.target.value)}
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1">
+                    <span className="font-label text-label-lg text-on-surface">Sold by</span>
+                    <input
+                      className="input-control"
+                      type="text"
+                      maxLength="100"
+                      required
+                      value={soldBy}
+                      onChange={(event) => setSoldBy(event.target.value)}
+                    />
+                  </label>
+                </div>
+
+                <ErrorMessage error={actionError} />
+                {notice && (
+                  <p
+                    className="rounded-md border border-success/30 bg-success-container px-3 py-1.5 font-label text-label-sm text-on-success-container"
+                    role="status"
+                  >
+                    {notice}
+                  </p>
+                )}
+
+                <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-2">
+                  <button
+                    className="button-primary px-4"
+                    type="submit"
+                    disabled={saving || !medicineId || saleBlocked}
+                  >
+                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                      check_circle
+                    </span>
+                    <span>{saving ? 'Recording sale…' : 'Confirm & record sale'}</span>
+                  </button>
+                  <button
+                    className="button-secondary py-2"
+                    type="button"
+                    onClick={load}
+                    disabled={loading}
+                  >
+                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant" aria-hidden="true">
+                      refresh
+                    </span>
+                    <span>{loading ? 'Refreshing…' : 'Refresh stock'}</span>
+                  </button>
+                </div>
+              </form>
+            )}
+          </section>
+
+          {/* FEFO Allocation Guide Rail (5 cols) */}
+          <aside className="flex min-h-0 flex-col justify-between gap-4 rounded-lg border border-outline-variant bg-surface-container-lowest p-4 shadow-sm lg:col-span-5">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">
+                  verified_user
+                </span>
+                <h2 className="font-headline text-[18px] font-semibold text-on-surface">
+                  Sale rules
+                </h2>
+              </div>
+              <ul className="mt-3.5 flex flex-col gap-3 font-body text-body-md text-on-surface-variant">
+                <li className="flex items-start gap-2.5">
+                  <span className="material-symbols-outlined mt-0.5 text-[18px] text-success" aria-hidden="true">
+                    check_circle
+                  </span>
+                  <span>Earliest-expiring stock is sold first.</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="material-symbols-outlined mt-0.5 text-[18px] text-error" aria-hidden="true">
+                    block
+                  </span>
+                  <span>Expired batches and short stock are blocked.</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <span className="material-symbols-outlined mt-0.5 text-[18px] text-primary" aria-hidden="true">
+                    assignment_return
+                  </span>
+                  <span>Each sale can be returned once to restore stock.</span>
+                </li>
+              </ul>
+            </div>
+
+            <div className="rounded-lg border border-outline-variant bg-surface-container-low p-3.5">
+              <p className="font-label text-[11px] uppercase text-on-surface-variant">
+                Latest sale
+              </p>
+              {latestSale ? (
+                <div className="mt-1.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-label text-label-lg text-on-surface">
+                      {latestSale.medicineName || 'Medicine record unavailable'}
+                    </p>
+                    <p className="truncate font-mono text-mono-sm text-on-surface-variant">
+                      {latestBatchSummary ? `${latestBatchSummary} · ` : ''}
+                      {latestSale.quantity} unit{latestSale.quantity === 1 ? '' : 's'} · {formatIstShortTime(latestSale.soldAt)}
+                    </p>
+                  </div>
+                  <StatusBadge
+                    variant={latestSale.status === 'returned' ? 'neutral' : 'healthy'}
+                    icon={null}
+                  >
+                    {latestSale.status === 'returned' ? 'Returned' : 'Completed'}
+                  </StatusBadge>
+                </div>
+              ) : (
+                <p className="mt-1.5 font-body text-body-md text-on-surface-variant">
+                  No sales recorded yet.
+                </p>
               )}
             </div>
-          )}
-        </article>
+          </aside>
+        </div>
       )}
-    </section>
+
+      {activeTab === 'history' && (
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest shadow-sm">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-surface-container-high px-4 py-2.5">
+            <div className="flex flex-wrap items-baseline gap-x-2.5">
+              <h2 className="font-headline text-[16px] font-semibold text-on-surface">
+                Sale history
+              </h2>
+              <p className="font-body text-label-sm text-on-surface-variant">
+                Newest first. Returns restore stock once per sale.
+              </p>
+            </div>
+            <button
+              className="button-secondary"
+              type="button"
+              onClick={loadHistory}
+              disabled={historyLoading}
+            >
+              <span className="material-symbols-outlined text-[17px] text-on-surface-variant" aria-hidden="true">
+                refresh
+              </span>
+              <span>{historyLoading ? 'Refreshing…' : 'Refresh'}</span>
+            </button>
+          </div>
+          <div className="shrink-0 px-4 pt-3 empty:hidden">
+            <ErrorMessage error={historyError} />
+          </div>
+
+          {historyLoading && sales.length === 0 ? (
+            <div className="px-4">
+              <Loading label="Loading sale history…" />
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col justify-between overflow-hidden">
+              <table className="w-full table-fixed text-left">
+                <thead className="border-b border-outline-variant bg-surface-container-low">
+                  <tr>
+                    <th scope="col" className="w-[18%] px-4 py-2 font-label text-[11px] uppercase text-on-surface-variant">
+                      When
+                    </th>
+                    <th scope="col" className="w-[30%] px-3 py-2 font-label text-[11px] uppercase text-on-surface-variant">
+                      Medicine / Batch
+                    </th>
+                    <th scope="col" className="w-[10%] px-3 py-2 font-label text-[11px] uppercase text-on-surface-variant">
+                      Qty
+                    </th>
+                    <th scope="col" className="w-[12%] px-3 py-2 font-label text-[11px] uppercase text-on-surface-variant">
+                      Sold by
+                    </th>
+                    <th scope="col" className="w-[14%] px-3 py-2 font-label text-[11px] uppercase text-on-surface-variant">
+                      Status
+                    </th>
+                    <th scope="col" className="w-[16%] px-4 py-2 text-right font-label text-[11px] uppercase text-on-surface-variant">
+                      Return
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-surface-container-high">
+                  {visibleSales.map((sale) => {
+                    const returned = sale.status === 'returned';
+                    return (
+                      <tr key={sale._id} className="hover:bg-surface-container-low">
+                        <td className="px-4 py-2 font-mono text-mono-sm tabular-nums text-on-surface">
+                          {formatIstTimestamp(sale.soldAt)}
+                        </td>
+                        <td className="px-3 py-2">
+                          <p className="truncate font-label text-body-md font-bold text-on-surface">
+                            {sale.medicineName || 'Medicine record unavailable'}
+                          </p>
+                          <p className="truncate font-mono text-[11px] text-on-surface-variant">
+                            {sale.batchDetails
+                              ?.map(({ batchNo, quantity: batchQuantity }) => `${batchNo} (${batchQuantity})`)
+                              .join(', ') || 'Batch details unavailable'}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-mono-sm tabular-nums text-on-surface">
+                          {sale.quantity}
+                        </td>
+                        <td className="truncate px-3 py-2 font-body text-[13px] text-on-surface">
+                          {sale.soldBy}
+                        </td>
+                        <td className="px-3 py-2">
+                          <StatusBadge variant={returned ? 'neutral' : 'healthy'} icon={null}>
+                            {returned ? 'Returned' : 'Completed'}
+                          </StatusBadge>
+                        </td>
+                        <td className="px-4 py-2 text-right">
+                          {returned ? (
+                            <span className="font-body text-label-sm text-on-surface-variant">
+                              Restored
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="button-small"
+                              disabled={returningId === sale._id}
+                              onClick={() => restoreStock(sale)}
+                            >
+                              {returningId === sale._id ? '…' : 'Restore stock'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {!historyLoading && sales.length === 0 && (
+                <div className="px-4">
+                  <EmptyState>No sales recorded yet.</EmptyState>
+                </div>
+              )}
+
+              <Pagination
+                page={safeHistoryPage}
+                totalPages={historyTotalPages}
+                totalItems={sales.length}
+                itemLabel="sales"
+                onChange={setHistoryPage}
+              />
+            </div>
+          )}
+        </section>
+      )}
+    </div>
   );
 }
