@@ -4,6 +4,7 @@ import request from 'supertest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Medicine } from '../src/models/Medicine.js';
 import { RestockDraft } from '../src/models/RestockDraft.js';
+import { User } from '../src/models/User.js';
 import { dateOnlyToDate, addDaysToDateOnly, getTodayInIST } from '../src/utils/date.js';
 import { getTestOwnerToken, withAuth } from './helpers/auth.js';
 
@@ -29,12 +30,14 @@ const expiry = dateOnlyToDate(addDaysToDateOnly(getTodayInIST(), 60));
 describe('Restock draft API', () => {
   let mongo;
   let token;
+  let userId;
 
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connectDatabase(mongo.getUri());
     await Promise.all([Medicine.init(), RestockDraft.init()]);
     token = await getTestOwnerToken(app);
+    userId = (await User.findOne({ email: 'owner@example.test' }))._id;
   }, 30000);
 
   beforeEach(async () => {
@@ -52,6 +55,7 @@ describe('Restock draft API', () => {
 
   async function createMedicine(overrides = {}) {
     return Medicine.create({
+      userId,
       name: 'Paracetamol 500 mg',
       batchNo: `PCM-${Date.now()}-${Math.random()}`,
       quantity: 3,

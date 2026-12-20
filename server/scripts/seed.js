@@ -57,12 +57,13 @@ async function seed() {
   await connectDatabase();
 
   const passwordHash = await bcrypt.hash(env.OWNER_PASSWORD, 12);
-  await User.findOneAndUpdate(
-    { email: env.OWNER_EMAIL.toLowerCase() },
+  const email = env.OWNER_EMAIL.toLowerCase();
+  const owner = await User.findOneAndUpdate(
+    { email: { $regex: `^${email.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' } },
     {
       $set: {
         name: 'Owner',
-        email: env.OWNER_EMAIL.toLowerCase(),
+        email,
         passwordHash,
         role: 'owner',
       },
@@ -74,9 +75,10 @@ async function seed() {
   for (const medicine of medicines) {
     const { expiryDate, ...fields } = medicine;
     await Medicine.findOneAndUpdate(
-      { name: fields.name, batchNo: fields.batchNo },
+      { userId: owner._id, name: fields.name, batchNo: fields.batchNo },
       {
         $set: {
+          userId: owner._id,
           ...fields,
           expiryDate: dateOnlyToDate(addDaysToDateOnly(today, expiryDate)),
         },

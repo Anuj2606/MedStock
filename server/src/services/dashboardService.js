@@ -3,11 +3,11 @@ import { listMedicines } from './medicineService.js';
 
 const DAY_IN_MILLISECONDS = 24 * 60 * 60 * 1000;
 
-export async function getDashboard() {
+export async function getDashboard(userId) {
   const [expired, expiring, lowStock] = await Promise.all([
-    listMedicines('expired'),
-    listMedicines('expiring'),
-    listMedicines('low'),
+    listMedicines('expired', userId),
+    listMedicines('expiring', userId),
+    listMedicines('low', userId),
   ]);
   const today = dateOnlyToDate(getTodayInIST());
   const expiringWithActions = expiring.map((medicine) => {

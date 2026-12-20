@@ -4,6 +4,7 @@ import request from 'supertest';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { Medicine } from '../src/models/Medicine.js';
 import { Sale } from '../src/models/Sale.js';
+import { User } from '../src/models/User.js';
 import { addDaysToDateOnly, getTodayInIST } from '../src/utils/date.js';
 import { getTestOwnerToken, withAuth } from './helpers/auth.js';
 
@@ -18,12 +19,14 @@ const expiry = (days) => addDaysToDateOnly(getTodayInIST(), days);
 describe('Sales API', () => {
   let mongo;
   let token;
+  let userId;
 
   beforeAll(async () => {
     mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await connectDatabase(mongo.getUri());
     await Promise.all([Medicine.init(), Sale.init()]);
     token = await getTestOwnerToken(app);
+    userId = (await User.findOne({ email: 'owner@example.test' }))._id;
   }, 60000);
 
   beforeEach(async () => {
@@ -39,6 +42,7 @@ describe('Sales API', () => {
 
   it('records a sale and decrements stock', async () => {
     const medicine = await Medicine.create({
+      userId,
       name: 'Paracetamol',
       batchNo: 'PARA-1',
       quantity: 8,
@@ -58,6 +62,7 @@ describe('Sales API', () => {
 
   it('returns recent sales with seller, item and batch details', async () => {
     const medicine = await Medicine.create({
+      userId,
       name: 'History medicine',
       batchNo: 'HISTORY-1',
       quantity: 8,
@@ -82,12 +87,14 @@ describe('Sales API', () => {
 
   it('fills item and batch details for sales created before history snapshots existed', async () => {
     const medicine = await Medicine.create({
+      userId,
       name: 'Legacy history medicine',
       batchNo: 'LEGACY-1',
       quantity: 8,
       expiryDate: expiry(40),
     });
     await Sale.create({
+      userId,
       medicineId: medicine._id,
       quantity: 2,
       soldBy: 'Owner',
@@ -105,6 +112,7 @@ describe('Sales API', () => {
 
   it('rejects a sale when non-expired stock is insufficient without changing stock', async () => {
     const medicine = await Medicine.create({
+      userId,
       name: 'Short stock',
       batchNo: 'SHORT-1',
       quantity: 2,
@@ -122,6 +130,7 @@ describe('Sales API', () => {
 
   it('rejects a sale selected by an expired batch id', async () => {
     const medicine = await Medicine.create({
+      userId,
       name: 'Expired stock',
       batchNo: 'EXPIRED-1',
       quantity: 8,
@@ -139,12 +148,14 @@ describe('Sales API', () => {
   it('allocates sales by FEFO across batches', async () => {
     const [laterBatch, earlierBatch] = await Medicine.create([
       {
+        userId,
         name: 'FEFO medicine',
         batchNo: 'LATER',
         quantity: 10,
         expiryDate: expiry(20),
       },
       {
+        userId,
         name: 'FEFO medicine',
         batchNo: 'EARLIER',
         quantity: 4,
@@ -166,6 +177,7 @@ describe('Sales API', () => {
 
   it('restores allocated stock when a sale is returned', async () => {
     const medicine = await Medicine.create({
+      userId,
       name: 'Return medicine',
       batchNo: 'RETURN-1',
       quantity: 8,
@@ -186,6 +198,7 @@ describe('Sales API', () => {
 
   it('rejects returning a sale more than once', async () => {
     const medicine = await Medicine.create({
+      userId,
       name: 'Double return',
       batchNo: 'RETURN-2',
       quantity: 8,

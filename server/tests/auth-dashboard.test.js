@@ -21,11 +21,14 @@ const expiry = (days) => addDaysToDateOnly(getTodayInIST(), days);
 describe('Authentication and dashboard', () => {
   let mongo;
   let token;
+  let userId;
 
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connectDatabase(mongo.getUri());
-    await Promise.all([Medicine.init(), createTestOwner()]);
+    await Medicine.init();
+    const owner = await createTestOwner();
+    userId = owner._id;
     const login = await request(app).post('/api/auth/login').send({
       email: TEST_OWNER_EMAIL,
       password: TEST_OWNER_PASSWORD,
@@ -75,6 +78,7 @@ describe('Authentication and dashboard', () => {
   it('returns dashboard counts and lists for expired, expiring, and low stock', async () => {
     await Medicine.create([
       {
+        userId,
         name: 'Expired sample',
         batchNo: 'DASH-EXP',
         quantity: 20,
@@ -82,6 +86,7 @@ describe('Authentication and dashboard', () => {
         reorderLevel: 10,
       },
       {
+        userId,
         name: 'Expiring later',
         batchNo: 'DASH-LATER',
         quantity: 20,
@@ -89,6 +94,7 @@ describe('Authentication and dashboard', () => {
         reorderLevel: 10,
       },
       {
+        userId,
         name: 'Expiring urgent',
         batchNo: 'DASH-URGENT',
         quantity: 2,
@@ -96,6 +102,7 @@ describe('Authentication and dashboard', () => {
         reorderLevel: 5,
       },
       {
+        userId,
         name: 'Expiring empty',
         batchNo: 'DASH-EMPTY',
         quantity: 0,
@@ -103,6 +110,7 @@ describe('Authentication and dashboard', () => {
         reorderLevel: 10,
       },
       {
+        userId,
         name: 'Low stock sample',
         batchNo: 'DASH-LOW',
         quantity: 2,
@@ -110,6 +118,7 @@ describe('Authentication and dashboard', () => {
         reorderLevel: 5,
       },
       {
+        userId,
         name: 'Healthy sample',
         batchNo: 'DASH-OK',
         quantity: 20,

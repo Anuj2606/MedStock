@@ -10,7 +10,7 @@ function createServiceError(statusCode, code, message) {
   return error;
 }
 
-export async function createSale(data) {
+export async function createSale(data, userId) {
   const session = await mongoose.startSession();
   let sale;
 
@@ -18,9 +18,12 @@ export async function createSale(data) {
     await session.withTransaction(async () => {
       let selectedBatch;
       if (data.medicineId) {
-        selectedBatch = await Medicine.findById(data.medicineId).session(session);
+        selectedBatch = await Medicine.findOne({
+          _id: data.medicineId,
+          userId,
+        }).session(session);
         if (!selectedBatch) {
-          throw createServiceError(404, 'MEDICINE_NOT_FOUND', 'Medicine not found');
+          throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
         }
         if (isPastDateInIST(selectedBatch.expiryDate)) {
           throw createServiceError(400, 'EXPIRED_BATCH', 'Cannot sell an expired batch');
@@ -28,11 +31,11 @@ export async function createSale(data) {
       }
 
       const name = selectedBatch ? selectedBatch.name : data.name;
-      const batches = await Medicine.find({ name })
+      const batches = await Medicine.find({ name, userId })
         .sort({ expiryDate: 1, _id: 1 })
         .session(session);
       if (batches.length === 0) {
-        throw createServiceError(404, 'MEDICINE_NOT_FOUND', 'Medicine not found');
+        throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
       }
 
       const today = dateOnlyToDate(getTodayInIST());
@@ -59,7 +62,7 @@ export async function createSale(data) {
 
         const quantity = Math.min(batch.quantity, remaining);
         const result = await Medicine.updateOne(
-          { _id: batch._id, quantity: { $gte: quantity } },
+          { _id: batch._id, userId, quantity: { $gte: quantity } },
           { $inc: { quantity: -quantity } },
           { session },
         );
@@ -88,6 +91,7 @@ export async function createSale(data) {
         [
           {
             medicineName: name,
+            userId,
             batchDetails,
             medicineId: allocations[0].medicineId,
             quantity: data.quantity,
@@ -105,11 +109,11 @@ export async function createSale(data) {
   }
 }
 
-export async function listSales() {
-  const sales = await Sale.find()
+export async function listSales(userId) {
+  const sales = await Sale.find({ userId })
     .sort({ soldAt: -1, _id: -1 })
-    .populate('medicineId', 'name batchNo')
-    .populate('allocations.medicineId', 'batchNo')
+    .populate({ path: 'medicineId', select: 'name batchNo', match: { userId } })
+    .populate({ path: 'allocations.medicineId', select: 'batchNo', match: { userId } })
     .lean();
 
   return sales.map((sale) => ({
@@ -124,15 +128,15 @@ export async function listSales() {
   }));
 }
 
-export async function returnSale(id) {
+export async function returnSale(id, userId) {
   const session = await mongoose.startSession();
   let sale;
 
   try {
     await session.withTransaction(async () => {
-      sale = await Sale.findById(id).session(session);
+      sale = await Sale.findOne({ _id: id, userId }).session(session);
       if (!sale) {
-        throw createServiceError(404, 'SALE_NOT_FOUND', 'Sale not found');
+        throw createServiceError(404, 'NOT_FOUND', 'Sale not found');
       }
       if (sale.status === 'returned') {
         throw createServiceError(409, 'SALE_ALREADY_RETURNED', 'Sale has already been returned');
@@ -140,7 +144,7 @@ export async function returnSale(id) {
 
       for (const allocation of sale.allocations) {
         const result = await Medicine.updateOne(
-          { _id: allocation.medicineId },
+          { _id: allocation.medicineId, userId },
           { $inc: { quantity: allocation.quantity } },
           { session },
         );
@@ -153,8 +157,15 @@ export async function returnSale(id) {
         }
       }
 
+      const result = await Sale.updateOne(
+        { _id: sale._id, userId, status: 'sold' },
+        { $set: { status: 'returned' } },
+        { session },
+      );
+      if (result.modifiedCount !== 1) {
+        throw createServiceError(404, 'NOT_FOUND', 'Sale not found');
+      }
       sale.status = 'returned';
-      await sale.save({ session });
     });
 
     return sale;

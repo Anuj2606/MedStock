@@ -21,21 +21,19 @@ function normalizeDatabaseError(error) {
   return error;
 }
 
-export async function listMedicines(filter) {
+export async function listMedicines(filter, userId) {
   const today = getTodayInIST();
-  let query = {};
+  const query = { userId };
 
   if (filter === 'expired') {
-    query = { expiryDate: { $lt: dateOnlyToDate(today) } };
+    query.expiryDate = { $lt: dateOnlyToDate(today) };
   } else if (filter === 'expiring') {
-    query = {
-      expiryDate: {
-        $gte: dateOnlyToDate(today),
-        $lte: dateOnlyToDate(addDaysToDateOnly(today, 30)),
-      },
+    query.expiryDate = {
+      $gte: dateOnlyToDate(today),
+      $lte: dateOnlyToDate(addDaysToDateOnly(today, 30)),
     };
   } else if (filter === 'low') {
-    query = { $expr: { $lte: ['$quantity', '$reorderLevel'] } };
+    query.$expr = { $lte: ['$quantity', '$reorderLevel'] };
   }
 
   const sort = filter === 'expiring'
@@ -44,37 +42,44 @@ export async function listMedicines(filter) {
   return Medicine.find(query).sort(sort);
 }
 
-export async function createMedicine(data) {
+export async function createMedicine(data, userId) {
   assertFutureExpiry(data.expiryDate);
 
   try {
-    return await Medicine.create(data);
+    return await Medicine.create({ ...data, userId });
   } catch (error) {
     throw normalizeDatabaseError(error);
   }
 }
 
-export async function updateMedicine(id, updates) {
-  const medicine = await Medicine.findById(id);
+export async function updateMedicine(id, updates, userId) {
+  const medicine = await Medicine.findOne({ _id: id, userId });
   if (!medicine) {
-    throw createServiceError(404, 'MEDICINE_NOT_FOUND', 'Medicine not found');
+    throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
   }
 
   const expiryDate = updates.expiryDate ?? medicine.expiryDate;
   assertFutureExpiry(expiryDate);
-  Object.assign(medicine, updates);
 
   try {
-    return await medicine.save();
+    const updatedMedicine = await Medicine.findOneAndUpdate(
+      { _id: id, userId },
+      { $set: updates },
+      { new: true, runValidators: true },
+    );
+    if (!updatedMedicine) {
+      throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
+    }
+    return updatedMedicine;
   } catch (error) {
     throw normalizeDatabaseError(error);
   }
 }
 
-export async function deleteMedicine(id) {
-  const medicine = await Medicine.findByIdAndDelete(id);
+export async function deleteMedicine(id, userId) {
+  const medicine = await Medicine.findOneAndDelete({ _id: id, userId });
   if (!medicine) {
-    throw createServiceError(404, 'MEDICINE_NOT_FOUND', 'Medicine not found');
+    throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
   }
   return medicine;
 }

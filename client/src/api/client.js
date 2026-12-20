@@ -28,9 +28,13 @@ export async function api(path, { token, body, ...options } = {}) {
   const payload = await response.json();
 
   if (!response.ok) {
-    throw new ApiError(payload.error?.message || 'The request could not be completed', {
+    const code = payload.error?.code;
+    const message = response.status === 404 && code === 'NOT_FOUND'
+      ? 'This item is unavailable or you do not have access to it.'
+      : payload.error?.message || 'The request could not be completed';
+    throw new ApiError(message, {
       status: response.status,
-      code: payload.error?.code,
+      code,
       details: payload.error?.details,
     });
   }

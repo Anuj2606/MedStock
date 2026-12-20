@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import request from 'supertest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Medicine } from '../src/models/Medicine.js';
+import { User } from '../src/models/User.js';
 import { addDaysToDateOnly, getTodayInIST } from '../src/utils/date.js';
 import { getTestOwnerToken, withAuth } from './helpers/auth.js';
 
@@ -17,12 +18,14 @@ const expiry = (days) => addDaysToDateOnly(getTodayInIST(), days);
 describe('Medicine API', () => {
   let mongo;
   let token;
+  let userId;
 
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connectDatabase(mongo.getUri());
     await Medicine.init();
     token = await getTestOwnerToken(app);
+    userId = (await User.findOne({ email: 'owner@example.test' }))._id;
   }, 30000);
 
   beforeEach(async () => {
@@ -89,11 +92,11 @@ describe('Medicine API', () => {
 
   it('filters expired, expiring, and low-stock medicines', async () => {
     await Medicine.create([
-      { name: 'Expired item', batchNo: 'EXP-1', quantity: 20, expiryDate: expiry(-1) },
-      { name: 'Expiring item', batchNo: 'NEAR-1', quantity: 20, expiryDate: expiry(20) },
-      { name: 'Low item', batchNo: 'LOW-1', quantity: 2, expiryDate: expiry(60), reorderLevel: 5 },
-      { name: 'Healthy item', batchNo: 'OK-1', quantity: 20, expiryDate: expiry(60), reorderLevel: 5 },
-      { name: 'Outside window', batchNo: 'FAR-1', quantity: 20, expiryDate: expiry(31) },
+      { userId, name: 'Expired item', batchNo: 'EXP-1', quantity: 20, expiryDate: expiry(-1) },
+      { userId, name: 'Expiring item', batchNo: 'NEAR-1', quantity: 20, expiryDate: expiry(20) },
+      { userId, name: 'Low item', batchNo: 'LOW-1', quantity: 2, expiryDate: expiry(60), reorderLevel: 5 },
+      { userId, name: 'Healthy item', batchNo: 'OK-1', quantity: 20, expiryDate: expiry(60), reorderLevel: 5 },
+      { userId, name: 'Outside window', batchNo: 'FAR-1', quantity: 20, expiryDate: expiry(31) },
     ]);
 
     const expired = await withAuth(

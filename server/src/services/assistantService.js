@@ -92,7 +92,7 @@ async function requestGemini(contents, toolsAvailable) {
   return payload;
 }
 
-export async function chatWithAssistant(messages) {
+export async function chatWithAssistant(messages, userId) {
   if (!env.LLM_API_KEY) {
     throw createServiceError(503, 'LLM_NOT_CONFIGURED', 'AI assistant is not configured');
   }
@@ -134,7 +134,7 @@ export async function chatWithAssistant(messages) {
     contents.push(candidate.content);
     const functionResponses = [];
     for (const { name, arguments: toolArguments } of validatedCalls) {
-      const result = await executeMedstockTool(name, toolArguments);
+      const result = await executeMedstockTool(name, toolArguments, userId);
       if (name === 'draft_restock') {
         createdDrafts.push(result);
       }

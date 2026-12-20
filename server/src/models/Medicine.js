@@ -2,6 +2,12 @@ import mongoose from 'mongoose';
 
 const medicineSchema = new mongoose.Schema(
   {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
     name: { type: String, required: true, trim: true },
     batchNo: { type: String, required: true, trim: true },
     quantity: {
@@ -30,6 +36,6 @@ const medicineSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-medicineSchema.index({ name: 1, batchNo: 1 }, { unique: true });
+medicineSchema.index({ userId: 1, name: 1, batchNo: 1 }, { unique: true });
 
 export const Medicine = mongoose.model('Medicine', medicineSchema);

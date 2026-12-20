@@ -5,6 +5,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Medicine } from '../src/models/Medicine.js';
 import { RestockDraft } from '../src/models/RestockDraft.js';
 import { AssistantConversation } from '../src/models/AssistantConversation.js';
+import { User } from '../src/models/User.js';
 import { addDaysToDateOnly, dateOnlyToDate, getTodayInIST } from '../src/utils/date.js';
 import { getTestOwnerToken, withAuth } from './helpers/auth.js';
 
@@ -35,12 +36,14 @@ function providerResponse(parts) {
 describe('Assistant API', () => {
   let mongo;
   let token;
+  let userId;
 
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connectDatabase(mongo.getUri());
     await Promise.all([Medicine.init(), RestockDraft.init(), AssistantConversation.init()]);
     token = await getTestOwnerToken(app);
+    userId = (await User.findOne({ email: 'owner@example.test' }))._id;
   }, 30000);
 
   beforeEach(async () => {
@@ -62,6 +65,7 @@ describe('Assistant API', () => {
 
   async function createMedicine(overrides = {}) {
     return Medicine.create({
+      userId,
       name: 'Paracetamol 500 mg',
       batchNo: 'PCM-001',
       quantity: 2,

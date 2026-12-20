@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import Assistant from './pages/Assistant.jsx';
+import Account from './pages/Account.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import Login from './pages/Login.jsx';
 import Medicines from './pages/Medicines.jsx';
@@ -12,6 +13,7 @@ const pages = [
   { id: 'sales', label: 'Sales' },
   { id: 'restock', label: 'Restock' },
   { id: 'assistant', label: 'Doosey', icon: 'smart_toy' },
+  { id: 'account', label: 'Account', icon: 'manage_accounts' },
 ];
 
 function Page({
@@ -41,6 +43,9 @@ function Page({
   }
   if (page === 'assistant') {
     return <Assistant token={token} onOpenDraft={onOpenDraft} />;
+  }
+  if (page === 'account') {
+    return <Account token={token} />;
   }
   return (
     <Dashboard

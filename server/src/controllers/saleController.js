@@ -1,16 +1,16 @@
 import { createSale, listSales, returnSale } from '../services/saleService.js';
 
 export async function getSales(request, response) {
-  const sales = await listSales();
+  const sales = await listSales(request.user.id);
   response.status(200).json({ sales });
 }
 
 export async function postSale(request, response) {
-  const sale = await createSale(request.validated.body);
+  const sale = await createSale(request.validated.body, request.user.id);
   response.status(201).json({ sale });
 }
 
 export async function postSaleReturn(request, response) {
-  const sale = await returnSale(request.validated.params.id);
+  const sale = await returnSale(request.validated.params.id, request.user.id);
   response.status(200).json({ sale });
 }

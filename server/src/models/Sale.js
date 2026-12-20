@@ -22,6 +22,12 @@ const batchDetailSchema = new mongoose.Schema(
 
 const saleSchema = new mongoose.Schema(
   {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      index: true,
+    },
     medicineName: { type: String, trim: true },
     batchDetails: { type: [batchDetailSchema], default: [] },
     medicineId: {

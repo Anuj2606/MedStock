@@ -14,15 +14,15 @@ function draftMessage(medicine, quantity) {
   return `Hello ${supplier},\n\nPlease restock ${medicine.name} (batch ${medicine.batchNo}) with ${quantity} units.\n\nThank you,\nMedStock`;
 }
 
-async function getDraftAndMedicine(id) {
-  const draft = await RestockDraft.findById(id);
+async function getDraftAndMedicine(id, userId) {
+  const draft = await RestockDraft.findOne({ _id: id, userId });
   if (!draft) {
-    throw createServiceError(404, 'RESTOCK_DRAFT_NOT_FOUND', 'Restock draft not found');
+    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
   }
 
-  const medicine = await Medicine.findById(draft.medicineId);
+  const medicine = await Medicine.findOne({ _id: draft.medicineId, userId });
   if (!medicine) {
-    throw createServiceError(404, 'MEDICINE_NOT_FOUND', 'Medicine not found');
+    throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
   }
   return { draft, medicine };
 }
@@ -54,43 +54,75 @@ function whatsappLink(phone, message) {
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
-export async function createRestockDraft(data) {
-  const medicine = await Medicine.findById(data.medicineId);
+export async function createRestockDraft(data, userId) {
+  const medicine = await Medicine.findOne({ _id: data.medicineId, userId });
   if (!medicine) {
-    throw createServiceError(404, 'MEDICINE_NOT_FOUND', 'Medicine not found');
+    throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
   }
 
   const draft = await RestockDraft.create({
     ...data,
+    userId,
     message: draftMessage(medicine, data.quantity),
   });
   return draft;
 }
 
-export async function getRestockDraft(id) {
-  const draft = await RestockDraft.findById(id);
+export async function getRestockDraft(id, userId) {
+  const draft = await RestockDraft.findOne({ _id: id, userId });
   if (!draft) {
-    throw createServiceError(404, 'RESTOCK_DRAFT_NOT_FOUND', 'Restock draft not found');
+    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
   }
   return draft;
 }
 
-export async function updateRestockDraft(id, { message }) {
-  const draft = await RestockDraft.findById(id);
+export async function updateRestockDraft(id, { message }, userId) {
+  const draft = await RestockDraft.findOne({ _id: id, userId });
   if (!draft) {
-    throw createServiceError(404, 'RESTOCK_DRAFT_NOT_FOUND', 'Restock draft not found');
+    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
   }
   if (draft.status === 'sent') {
     throw createServiceError(409, 'DRAFT_ALREADY_SENT', 'Sent restock drafts cannot be edited');
   }
 
-  draft.message = message;
-  await draft.save();
-  return draft;
+  const updatedDraft = await RestockDraft.findOneAndUpdate(
+    { _id: id, userId },
+    { $set: { message } },
+    { new: true, runValidators: true },
+  );
+  if (!updatedDraft) {
+    const currentDraft = await RestockDraft.findOne({ _id: draft._id, userId });
+    if (!currentDraft) {
+      throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
+    }
+    if (currentDraft.status === 'sent') {
+      throw createServiceError(409, 'DRAFT_ALREADY_SENT', 'Sent restock drafts cannot be edited');
+    }
+    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
+  }
+  return updatedDraft;
 }
 
-export async function sendRestockDraft(id, { opened = false }) {
-  const { draft, medicine } = await getDraftAndMedicine(id);
+async function markDraftSent(draft, userId) {
+  const sentAt = new Date();
+  const updatedDraft = await RestockDraft.findOneAndUpdate(
+    { _id: draft._id, userId, status: 'drafted' },
+    { $set: { status: 'sent', sentAt } },
+    { new: true, runValidators: true },
+  );
+  if (!updatedDraft) {
+    const currentDraft = await RestockDraft.findOne({ _id: draft._id, userId });
+    if (!currentDraft) {
+      throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
+    }
+    assertDraftCanBeSent(currentDraft);
+    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
+  }
+  return updatedDraft;
+}
+
+export async function sendRestockDraft(id, { opened = false }, userId) {
+  const { draft, medicine } = await getDraftAndMedicine(id, userId);
   assertDraftCanBeSent(draft);
 
   if (draft.channel === 'email') {
@@ -114,10 +146,8 @@ export async function sendRestockDraft(id, { opened = false }) {
       subject: `Restock request: ${medicine.name}`,
       text: draft.message,
     });
-    draft.status = 'sent';
-    draft.sentAt = new Date();
-    await draft.save();
-    return { draft, link: null, requiresOpenConfirmation: false };
+    const sentDraft = await markDraftSent(draft, userId);
+    return { draft: sentDraft, link: null, requiresOpenConfirmation: false };
   }
 
   const link = whatsappLink(medicine.supplierPhone, draft.message);
@@ -125,8 +155,6 @@ export async function sendRestockDraft(id, { opened = false }) {
     return { draft, link, requiresOpenConfirmation: true };
   }
 
-  draft.status = 'sent';
-  draft.sentAt = new Date();
-  await draft.save();
-  return { draft, link, requiresOpenConfirmation: false };
+  const sentDraft = await markDraftSent(draft, userId);
+  return { draft: sentDraft, link, requiresOpenConfirmation: false };
 }

@@ -36,9 +36,10 @@ function medicineSummary(medicine) {
   };
 }
 
-async function getExpiring({ days }) {
+async function getExpiring({ days }, userId) {
   const today = getTodayInIST();
   const medicines = await Medicine.find({
+    userId,
     expiryDate: {
       $gte: dateOnlyToDate(today),
       $lte: dateOnlyToDate(addDaysToDateOnly(today, days)),
@@ -48,25 +49,27 @@ async function getExpiring({ days }) {
   return medicines.map(medicineSummary);
 }
 
-async function getLowStock() {
+async function getLowStock(userId) {
   const medicines = await Medicine.find({
+    userId,
     $expr: { $lte: ['$quantity', '$reorderLevel'] },
   }).sort({ name: 1, batchNo: 1 });
 
   return medicines.map(medicineSummary);
 }
 
-async function getMedicine({ name }) {
+async function getMedicine({ name }, userId) {
   const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const medicines = await Medicine.find({
+    userId,
     name: { $regex: `^${escapedName}$`, $options: 'i' },
   }).sort({ batchNo: 1 }).limit(20);
 
   return medicines.map(medicineSummary);
 }
 
-async function draftRestock({ medicineId, quantity, channel }) {
-  const draft = await createRestockDraft({ medicineId, quantity, channel });
+async function draftRestock({ medicineId, quantity, channel }, userId) {
+  const draft = await createRestockDraft({ medicineId, quantity, channel }, userId);
   return {
     draftId: draft._id.toString(),
     medicineId: draft.medicineId.toString(),
@@ -139,7 +142,7 @@ export function validateMedstockToolCall(name, argumentsValue) {
   return { name, arguments: parsed.data };
 }
 
-export async function executeMedstockTool(name, argumentsValue) {
+export async function executeMedstockTool(name, argumentsValue, userId) {
   const validated = validateMedstockToolCall(name, argumentsValue);
-  return toolHandlers[validated.name](validated.arguments);
+  return toolHandlers[validated.name](validated.arguments, userId);
 }

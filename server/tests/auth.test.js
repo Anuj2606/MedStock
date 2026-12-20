@@ -43,7 +43,7 @@ describe('Auth API', () => {
     });
   }
 
-  it('signs up the first owner, hashes the password, and returns no hash', async () => {
+  it('allows multiple signups, hashes passwords, and returns no hash', async () => {
     const response = await request(app).post('/api/auth/signup').send({
       name: '  New Owner  ',
       email: ' New.Owner@Example.Test ',
@@ -67,8 +67,8 @@ describe('Auth API', () => {
       email: 'another@example.test',
       password: 'another-strong-password',
     });
-    expect(secondSignup.status).toBe(409);
-    expect(secondSignup.body.error.code).toBe('SIGNUP_CLOSED');
+    expect(secondSignup.status).toBe(201);
+    expect(secondSignup.body.user.email).toBe('another@example.test');
   });
 
   it('rejects a duplicate email regardless of letter casing', async () => {
@@ -132,5 +132,59 @@ describe('Auth API', () => {
 
     expect(response.status).toBe(401);
     expect(response.body.error.code).toBe('UNAUTHORIZED');
+  });
+
+  it('updates the authenticated profile and rejects an email already in use', async () => {
+    const owner = await createOwner();
+    const secondOwner = await User.create({
+      name: 'Second Owner',
+      email: 'second@example.test',
+      passwordHash: await bcrypt.hash(ownerPassword, 4),
+      role: 'owner',
+    });
+    const login = await request(app).post('/api/auth/login').send({
+      email: ownerEmail,
+      password: ownerPassword,
+    });
+
+    const profile = await request(app).get('/api/auth/me')
+      .set('Authorization', `Bearer ${login.body.token}`);
+    const duplicateEmail = await request(app).patch('/api/auth/me')
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .send({ email: secondOwner.email });
+    const updated = await request(app).patch('/api/auth/me')
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .send({ name: 'Updated Owner', email: 'updated@example.test' });
+
+    expect(duplicateEmail.status).toBe(409);
+    expect(duplicateEmail.body.error.code).toBe('EMAIL_ALREADY_EXISTS');
+    expect(profile.status).toBe(200);
+    expect(profile.body.user.passwordHash).toBeUndefined();
+    expect(profile.body.user.email).toBe(ownerEmail);
+    expect(updated.status).toBe(200);
+    expect(updated.body.user).toMatchObject({
+      id: owner.id,
+      name: 'Updated Owner',
+      email: 'updated@example.test',
+    });
+    expect(updated.body.user.passwordHash).toBeUndefined();
+  });
+
+  it('rejects password changes with the wrong current password', async () => {
+    await createOwner();
+    const login = await request(app).post('/api/auth/login').send({
+      email: ownerEmail,
+      password: ownerPassword,
+    });
+    const response = await request(app).patch('/api/auth/password')
+      .set('Authorization', `Bearer ${login.body.token}`)
+      .send({
+        currentPassword: 'wrong-password',
+        newPassword: 'new-valid-password',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('INVALID_CURRENT_PASSWORD');
+    expect(response.body.passwordHash).toBeUndefined();
   });
 });
