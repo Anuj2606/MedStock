@@ -6,8 +6,6 @@
 
 It solves two everyday shop problems: finding expired stock after it is already on the shelf, and selling stock the shop does not have or must not sell. It also includes **Doosey**, a chat assistant that answers questions about the owner's own stock, expiry, sales and restock orders.
 
-Repository: https://github.com/Anuj2606/MedStock
-
 ## 2. Features and functionality
 
 - **Accounts**
