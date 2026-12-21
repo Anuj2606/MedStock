@@ -212,13 +212,9 @@ Production build of the client: `cd client && npm run build`.
 |---|---|
 | ![Dashboard](docs/screenshots/dashboard.png) | ![Medicines](docs/screenshots/medicines.png) |
 
-| Sales – blocked sale | Restock draft and confirm |
+| Restock draft and confirm | Doosey assistant |
 |---|---|
-| ![Blocked sale](docs/screenshots/sales-blocked.png) | ![Restock draft and confirm](docs/screenshots/restock-draft-confirm.png) |
-
-| Doosey assistant |
-|---|
-| ![Doosey](docs/screenshots/doosey.png) |
+| ![Restock draft and confirm](docs/screenshots/restock-draft-confirm.png) | ![Doosey](docs/screenshots/doosey.png) |
 
 - **Demo video:** link to be added.
 - **Live app:** not deployed; the app runs locally as described above.
