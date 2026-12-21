@@ -1,5 +1,7 @@
 # MedStock
 
+[![CI](https://github.com/Anuj2606/MedStock/actions/workflows/ci.yml/badge.svg)](https://github.com/Anuj2606/MedStock/actions/workflows/ci.yml)
+
 ## 1. Project name and description
 
 **MedStock** is a MERN pharmacy stock and expiry tracker for small pharmacies. Each owner signs up and gets a private inventory: medicine batches with expiry dates, reorder levels and supplier contacts; a dashboard that shows what needs attention; sales that always use the earliest-expiring stock first (FEFO); and supplier restock drafts that are only sent after the owner confirms.
@@ -338,3 +340,7 @@ MedStock/
     │   └── utils/date.js       # IST helpers
     └── tests/                  # Jest + Supertest suites
 ```
+
+## License
+
+Released under the [MIT License](LICENSE).
