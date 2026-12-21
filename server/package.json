@@ -16,8 +16,8 @@
     "dotenv": "^16.6.1",
     "express": "^5.1.0",
     "jsonwebtoken": "^9.0.2",
-    "mongoose": "^8.19.1",
-    "nodemailer": "^7.0.6",
+    "mongoose": "^9.13.6",
+    "nodemailer": "^10.6.10",
     "zod": "^4.1.12"
   },
   "devDependencies": {
@@ -28,6 +28,9 @@
   },
   "jest": {
     "testEnvironment": "node",
-    "transform": {}
+    "transform": {},
+    "setupFiles": [
+      "./tests/setupEnv.js"
+    ]
   }
 }
