@@ -1,5 +1,5 @@
 import { AssistantConversation } from '../models/AssistantConversation.js';
-import { chatWithAssistant } from '../services/assistantService.js';
+import { chatWithAssistant, getPredefinedQueries } from '../services/assistantService.js';
 
 function notFoundError() {
   const error = new Error('Assistant conversation not found');
@@ -46,6 +46,8 @@ export async function postAssistantMessage(request, response) {
     role: 'assistant',
     content: result.reply,
     createdDrafts: result.createdDrafts,
+    sources: result.sources,
+    followUps: result.followUps,
   };
   if (conversation.isNew) {
     conversation.messages.push(userMessage, assistantMessage);
@@ -59,4 +61,8 @@ export async function postAssistantMessage(request, response) {
   }
 
   response.status(200).json({ ...result, conversationId: conversation.id });
+}
+
+export function getAssistantSuggestions(_request, response) {
+  response.status(200).json({ queries: getPredefinedQueries() });
 }

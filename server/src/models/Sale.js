@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { invalidateOnWrite } from '../rag/invalidate.js';
 
 const allocationSchema = new mongoose.Schema(
   {
@@ -56,4 +57,5 @@ const saleSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+saleSchema.plugin(invalidateOnWrite);
 export const Sale = mongoose.model('Sale', saleSchema);

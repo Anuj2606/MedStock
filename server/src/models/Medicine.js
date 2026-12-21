@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { invalidateOnWrite } from '../rag/invalidate.js';
 
 const medicineSchema = new mongoose.Schema(
   {
@@ -39,4 +40,5 @@ const medicineSchema = new mongoose.Schema(
 
 medicineSchema.index({ userId: 1, name: 1, batchNo: 1 }, { unique: true });
 
+medicineSchema.plugin(invalidateOnWrite);
 export const Medicine = mongoose.model('Medicine', medicineSchema);

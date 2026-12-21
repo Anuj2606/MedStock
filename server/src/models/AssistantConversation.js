@@ -11,11 +11,22 @@ const draftSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const sourceSchema = new mongoose.Schema(
+  {
+    type: { type: String, required: true },
+    id: { type: String, required: true },
+    label: { type: String, required: true },
+  },
+  { _id: false },
+);
+
 const messageSchema = new mongoose.Schema(
   {
     role: { type: String, enum: ['user', 'assistant'], required: true },
     content: { type: String, required: true, maxlength: 8000 },
     createdDrafts: { type: [draftSchema], default: [] },
+    sources: { type: [sourceSchema], default: [] },
+    followUps: { type: [String], default: [] },
   },
   { timestamps: true },
 );

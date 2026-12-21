@@ -123,9 +123,19 @@ export default function App() {
   function showPage(nextPage) {
     const path = pagePaths[nextPage];
     if (path && window.location.pathname !== path) {
-      window.history.pushState({}, '', path);
+      window.history.pushState({ medstockIndex: (window.history.state?.medstockIndex || 0) + 1 }, '', path);
     }
     setPage(nextPage);
+  }
+
+  function goBack() {
+    if ((window.history.state?.medstockIndex || 0) > 0) {
+      window.history.back();
+      return;
+    }
+    setAssistantDraftId('');
+    setSelectedMedicineId('');
+    showPage('dashboard');
   }
 
   function navigate(nextPage) {
@@ -167,6 +177,19 @@ export default function App() {
       <header className="shrink-0 border-b border-outline-variant bg-surface-container-lowest">
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
           <div className="flex shrink-0 items-center gap-2.5">
+            {page !== 'dashboard' && (
+              <button
+                type="button"
+                onClick={goBack}
+                aria-label="Go back"
+                title="Go back"
+                className="flex h-9 w-9 items-center justify-center rounded-md border border-outline-variant bg-surface-container-lowest text-primary transition-colors duration-state-change hover:bg-primary-tint hover:text-on-primary-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              >
+                <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
+                  arrow_back
+                </span>
+              </button>
+            )}
             <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary text-on-primary shadow-sm">
               <span className="material-symbols-outlined text-[20px]" aria-hidden="true">
                 local_pharmacy

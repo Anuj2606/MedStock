@@ -32,15 +32,32 @@ export default function Assistant({ token, onOpenDraft }) {
   const [chatPage, setChatPage] = useState(1);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [input, setInput] = useState('');
+  const [suggestions, setSuggestions] = useState(quickPrompts);
   const [sending, setSending] = useState(false);
   const [listening, setListening] = useState(false);
   const [error, setError] = useState(null);
   const [historyError, setHistoryError] = useState(null);
   const [voiceError, setVoiceError] = useState('');
+  const [voiceLang, setVoiceLang] = useState(() => localStorage.getItem('medstock-voice-lang') || 'en');
+  const [speakingIndex, setSpeakingIndex] = useState(-1);
   const recognitionRef = useRef(null);
   const inputRef = useRef(null);
   const threadEndRef = useRef(null);
   const speechSupported = typeof window !== 'undefined' && Boolean(getSpeechRecognition());
+
+  useEffect(() => {
+    let active = true;
+    api('/assistant/suggestions', { token })
+      .then((result) => {
+        if (active && result.queries?.length) {
+          setSuggestions(result.queries.map(({ id, label, query }) => ({ id, label, prompt: query })));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [token]);
 
   useEffect(() => {
     let active = true;
@@ -73,6 +90,7 @@ export default function Assistant({ token, onOpenDraft }) {
     return () => {
       active = false;
       recognitionRef.current?.abort();
+      window.speechSynthesis?.cancel();
     };
   }, [token]);
 
@@ -107,6 +125,8 @@ export default function Assistant({ token, onOpenDraft }) {
   }
 
   function startNewChat() {
+    window.speechSynthesis?.cancel();
+    setSpeakingIndex(-1);
     setConversationId('');
     setMessages([]);
     setInput('');
@@ -115,9 +135,31 @@ export default function Assistant({ token, onOpenDraft }) {
     inputRef.current?.focus();
   }
 
-  function useQuickPrompt(prompt) {
-    setInput(prompt);
-    inputRef.current?.focus();
+  function toggleVoiceLanguage() {
+    const next = voiceLang === 'hi' ? 'en' : 'hi';
+    setVoiceLang(next);
+    localStorage.setItem('medstock-voice-lang', next);
+  }
+
+  function speakReply(index, text) {
+    const synth = window.speechSynthesis;
+    if (!synth) return;
+    const wasSpeaking = speakingIndex === index;
+    synth.cancel();
+    if (wasSpeaking) {
+      setSpeakingIndex(-1);
+      return;
+    }
+    const spoken = text.replace(/•/g, '').replace(/\n+/g, '. ').replace(/\s+/g, ' ').trim();
+    const utterance = new SpeechSynthesisUtterance(spoken);
+    utterance.lang = /[\u0900-\u097F]/.test(spoken) ? 'hi-IN' : 'en-IN';
+    const voice = synth.getVoices().find((candidate) => candidate.lang === utterance.lang)
+      || synth.getVoices().find((candidate) => candidate.lang.startsWith(utterance.lang.slice(0, 2)));
+    if (voice) utterance.voice = voice;
+    utterance.onend = () => setSpeakingIndex((current) => (current === index ? -1 : current));
+    utterance.onerror = utterance.onend;
+    setSpeakingIndex(index);
+    synth.speak(utterance);
   }
 
   function toggleVoiceInput() {
@@ -133,7 +175,7 @@ export default function Assistant({ token, onOpenDraft }) {
     }
 
     const recognition = new SpeechRecognition();
-    recognition.lang = 'en-IN';
+    recognition.lang = voiceLang === 'hi' ? 'hi-IN' : 'en-IN';
     recognition.continuous = false;
     recognition.interimResults = false;
     recognition.onresult = (event) => {
@@ -164,9 +206,12 @@ export default function Assistant({ token, onOpenDraft }) {
     }
   }
 
-  async function sendMessage(event) {
+  function sendMessage(event) {
     event.preventDefault();
-    const content = input.trim();
+    return sendText(input.trim());
+  }
+
+  async function sendText(content) {
     if (!content || sending) return;
 
     const userMessage = { role: 'user', content };
@@ -199,6 +244,8 @@ export default function Assistant({ token, onOpenDraft }) {
             role: 'assistant',
             content: result.reply,
             createdDrafts: result.createdDrafts,
+            sources: result.sources,
+            followUps: result.followUps,
           },
         ]);
         setInput('');
@@ -386,11 +433,11 @@ export default function Assistant({ token, onOpenDraft }) {
                 </ul>
 
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-outline-variant/60 pt-2.5">
-                  {quickPrompts.map((item) => (
+                  {suggestions.map((item) => (
                     <button
                       key={item.label}
                       type="button"
-                      onClick={() => useQuickPrompt(item.prompt)}
+                      onClick={() => sendText(item.prompt)}
                       className="rounded-full border border-outline-variant bg-surface-container-lowest px-3 py-1 font-label text-label-sm text-on-surface transition-colors duration-state-change hover:bg-primary-tint hover:text-on-primary-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       {item.label}
@@ -428,6 +475,19 @@ export default function Assistant({ token, onOpenDraft }) {
                       smart_toy
                     </span>
                     <p className="font-label text-[11px] text-primary">Doosey</p>
+                    {typeof window !== 'undefined' && window.speechSynthesis && (
+                      <button
+                        type="button"
+                        onClick={() => speakReply(index, message.content)}
+                        aria-label={speakingIndex === index ? 'Stop reading aloud' : 'Read this reply aloud'}
+                        title={speakingIndex === index ? 'Stop' : 'Read aloud'}
+                        className="ml-1 flex h-6 w-6 items-center justify-center rounded-full text-primary transition-colors duration-state-change hover:bg-primary-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                          {speakingIndex === index ? 'stop_circle' : 'volume_up'}
+                        </span>
+                      </button>
+                    )}
                   </div>
                   <p className="mt-0.5 whitespace-pre-wrap font-body text-[13px] text-on-surface">
                     {message.content}
@@ -445,6 +505,20 @@ export default function Assistant({ token, onOpenDraft }) {
                       </span>
                     </button>
                   ))}
+                  {index === messages.length - 1 && !sending && message.followUps?.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {message.followUps.slice(0, 2).map((followUp) => (
+                        <button
+                          key={followUp}
+                          type="button"
+                          onClick={() => sendText(followUp)}
+                          className="rounded-full border border-outline-variant bg-surface-container-lowest px-2.5 py-0.5 font-label text-[11px] text-on-surface transition-colors duration-state-change hover:bg-primary-tint hover:text-on-primary-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        >
+                          {followUp}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -497,6 +571,19 @@ export default function Assistant({ token, onOpenDraft }) {
                     mic
                   </span>
                   <span>{listening ? 'Stop' : 'Use voice'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleVoiceLanguage}
+                  disabled={!speechSupported || listening}
+                  aria-label={`Voice language: ${voiceLang === 'hi' ? 'Hindi' : 'English'}. Click to switch.`}
+                  title="Switch voice language"
+                  className="button-secondary"
+                >
+                  <span className="material-symbols-outlined text-[17px] text-primary" aria-hidden="true">
+                    translate
+                  </span>
+                  <span>{voiceLang === 'hi' ? 'हिन्दी' : 'English'}</span>
                 </button>
               </div>
               <p className="font-body text-[12px] text-on-surface-variant">

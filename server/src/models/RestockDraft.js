@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { invalidateOnWrite } from '../rag/invalidate.js';
 
 const restockLineSchema = new mongoose.Schema(
   {
@@ -78,4 +79,5 @@ const restockDraftSchema = new mongoose.Schema(
   },
 );
 
+restockDraftSchema.plugin(invalidateOnWrite);
 export const RestockDraft = mongoose.model('RestockDraft', restockDraftSchema);

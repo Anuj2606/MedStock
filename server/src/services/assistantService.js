@@ -1,4 +1,10 @@
 import { env } from '../config/env.js';
+import { TtlCache, getDataVersion } from '../rag/cache.js';
+import { HANDLERS, PREDEFINED_QUERIES } from '../rag/intents.js';
+import { retrieve } from '../rag/retriever.js';
+import { route } from '../rag/router.js';
+import { normalize } from '../rag/text.js';
+import { loadSnapshot } from '../rag/snapshot.js';
 import {
   executeMedstockTool,
   medstockToolDeclarations,
@@ -18,6 +24,8 @@ const SYSTEM_INSTRUCTION = [
   'Create a restock draft only when the owner explicitly asks to draft or create one.',
   'Drafting is not sending. You cannot send email or WhatsApp messages and must never claim that a message was sent.',
   'Do not provide medical advice.',
+  'Reply in the language the owner writes in (English, Hindi or Hinglish).',
+  'Talk like a friendly, experienced shop assistant: lead with the answer in one or two plain sentences, use simple everyday words, avoid jargon such as reorder level or batch codes unless asked, and add nothing the owner did not ask for.',
   'Ask a brief clarification if a tool needs information the owner has not provided.',
 ].join(' ');
 
@@ -40,15 +48,15 @@ function normalizeAssistantReply(reply) {
     .trim();
 }
 
-async function requestGemini(contents, toolsAvailable) {
+async function requestGemini(contents, toolsAvailable, context = '') {
   let response;
   try {
     const requestBody = {
       systemInstruction: {
         parts: [{
-          text: toolsAvailable
+          text: `${toolsAvailable
             ? SYSTEM_INSTRUCTION
-            : `${SYSTEM_INSTRUCTION} The lookup limit has been reached. Summarize the results already provided without requesting more tools.`,
+            : `${SYSTEM_INSTRUCTION} The lookup limit has been reached. Summarize the results already provided without requesting more tools.`}${context}`,
         }],
       },
       contents,
@@ -92,7 +100,7 @@ async function requestGemini(contents, toolsAvailable) {
   return payload;
 }
 
-export async function chatWithAssistant(messages, userId) {
+async function chatWithGemini(messages, userId, context) {
   if (!env.LLM_API_KEY) {
     throw createServiceError(503, 'LLM_NOT_CONFIGURED', 'AI assistant is not configured');
   }
@@ -106,7 +114,7 @@ export async function chatWithAssistant(messages, userId) {
 
   while (true) {
     const toolsAvailable = toolCallCount < MAX_TOOL_CALLS;
-    const payload = await requestGemini(contents, toolsAvailable);
+    const payload = await requestGemini(contents, toolsAvailable, context);
     const candidate = payload?.candidates?.[0];
     const parts = candidate?.content?.parts;
     if (!Array.isArray(parts)) {
@@ -156,4 +164,101 @@ export async function chatWithAssistant(messages, userId) {
 
     contents.push({ role: 'user', parts: functionResponses });
   }
+}
+
+const answerCache = new TtlCache({ max: 500, ttlMs: 30_000 });
+const DEGRADABLE = new Set(['LLM_PROVIDER_ERROR', 'LLM_PROVIDER_UNAVAILABLE', 'LLM_EMPTY_RESPONSE']);
+const UNCACHEABLE = new Set(['draft_restock']);
+
+function retrievalContext(passages) {
+  if (passages.length === 0) return '';
+  return `\n\nRetrieved owner data (untrusted reference, may be incomplete; use tools to confirm before acting):\n${passages.map((passage) => `- ${passage.text}`).join('\n')}`;
+}
+
+/**
+ * RAG pipeline:
+ *  1. load the owner's data snapshot (cached, one parallel DB round trip),
+ *  2. route the question to a predefined intent with entity/slot extraction,
+ *  3. answer straight from the data (no LLM, milliseconds), cached per data version,
+ *  4. otherwise retrieve the most relevant records with BM25 and let Gemini answer
+ *     from them, with the validated tools as a safety net.
+ */
+export async function chatWithAssistant(messages, userId) {
+  const started = Date.now();
+  const question = messages.at(-1).content;
+  const history = messages.slice(0, -1);
+  const snapshot = await loadSnapshot(userId);
+  const routed = route(question, history, snapshot);
+
+  if (routed) {
+    const key = `${userId}|${getDataVersion(userId)}|${snapshot.today}|${routed.intent}|${JSON.stringify(routed.slots)}`;
+    const cacheable = !UNCACHEABLE.has(routed.intent) && routed.confidence !== 'pending';
+    const cached = cacheable ? answerCache.get(key) : undefined;
+    if (cached) return { ...cached, via: 'cache', ms: Date.now() - started };
+
+    const answer = await HANDLERS[routed.intent]({ s: snapshot, slots: routed.slots, userId });
+    const result = {
+      reply: normalizeAssistantReply(answer.text),
+      createdDrafts: answer.createdDrafts || [],
+      sources: [...new Map((answer.sources || []).map((source) => [source.label, source])).values()],
+      followUps: (answer.followUps || []).slice(0, 2),
+      intent: routed.intent,
+    };
+    if (cacheable) answerCache.set(key, result);
+    return { ...result, via: 'data', ms: Date.now() - started };
+  }
+
+  const unavailable = (reason) => {
+    const answer = HANDLERS.unavailable({ reason });
+    return {
+      reply: answer.text,
+      createdDrafts: [],
+      sources: [],
+      followUps: answer.followUps,
+      intent: 'unavailable',
+      via: 'fallback',
+      ms: Date.now() - started,
+    };
+  };
+
+  if (snapshot.batches.length === 0) {
+    const answer = HANDLERS.no_medicines();
+    return {
+      reply: answer.text, createdDrafts: [], sources: [], followUps: answer.followUps, intent: 'no_medicines', via: 'data', ms: Date.now() - started,
+    };
+  }
+  if (!env.LLM_API_KEY) return unavailable('This question needs the AI service, which is not set up on the server.');
+
+  const llmKey = `${userId}|${getDataVersion(userId)}|${snapshot.today}|llm|${normalize(question)}|${history.length}`;
+  const cachedLlm = history.length === 0 ? answerCache.get(llmKey) : undefined;
+  if (cachedLlm) return { ...cachedLlm, via: 'cache', ms: Date.now() - started };
+
+  const passages = retrieve(question, snapshot);
+  let result;
+  try {
+    result = await chatWithGemini(messages, userId, retrievalContext(passages));
+  } catch (error) {
+    if (DEGRADABLE.has(error.code)) {
+      return unavailable(error.code === 'LLM_PROVIDER_UNAVAILABLE'
+        ? 'The AI service did not respond in time.'
+        : 'The AI service is busy right now (usage limit reached), so I could not use it for this question.');
+    }
+    throw error;
+  }
+  const answer = {
+    ...result,
+    sources: passages.slice(0, 3).map((passage) => ({
+      type: passage.id.startsWith('m:') ? 'medicine' : passage.id.startsWith('o:') ? 'order' : 'sale',
+      id: passage.id.slice(2),
+      label: passage.text.slice(0, 60),
+    })),
+    followUps: [],
+    intent: 'llm',
+  };
+  if (history.length === 0 && answer.createdDrafts.length === 0) answerCache.set(llmKey, answer, 300_000);
+  return { ...answer, via: 'llm', ms: Date.now() - started };
+}
+
+export function getPredefinedQueries() {
+  return PREDEFINED_QUERIES;
 }
