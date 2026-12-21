@@ -470,7 +470,7 @@ export default function Assistant({ token, onOpenDraft }) {
                 disabled={sending || historyLoading}
                 required
                 placeholder="Ask about expiring batches, low stock, or supplier contacts…"
-                className="w-full resize-none rounded-md border border-outline-variant bg-surface-container-lowest p-2.5 font-body text-body-md text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                className="w-full resize-none rounded-md border border-outline-variant bg-surface-container-lowest p-2.5 font-body text-body-md text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
               />
             </label>
 

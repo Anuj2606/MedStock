@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 
-export default function PasswordInput({ label, className = '', id, ...props }) {
+export default function PasswordInput({ label, className = '', id, hint, error, ...props }) {
   const [visible, setVisible] = useState(false);
   const generatedId = useId();
   const inputId = id || generatedId;
@@ -13,8 +13,10 @@ export default function PasswordInput({ label, className = '', id, ...props }) {
       <span className="relative block">
         <input
           id={inputId}
-          className="input-control pr-20"
+          className={`input-control pr-20 ${error ? 'border-error' : ''}`}
           type={visible ? 'text' : 'password'}
+          aria-invalid={error ? 'true' : undefined}
+          aria-describedby={error || hint ? `${inputId}-message` : undefined}
           {...props}
         />
         <button
@@ -27,6 +29,11 @@ export default function PasswordInput({ label, className = '', id, ...props }) {
           {visible ? 'Hide' : 'Show'}
         </button>
       </span>
+      {error ? (
+        <span id={`${inputId}-message`} className="font-body text-label-sm text-error">{error}</span>
+      ) : hint ? (
+        <span id={`${inputId}-message`} className="font-body text-label-sm text-on-surface-variant">{hint}</span>
+      ) : null}
     </div>
   );
 }

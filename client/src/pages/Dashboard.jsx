@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api/client.js';
-import { ErrorMessage, Loading } from '../components/Feedback.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { ErrorMessage } from '../components/Feedback.jsx';
+import { SkeletonCards, SkeletonRows } from '../components/Skeleton.jsx';
 import Pagination from '../components/Pagination.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
+import { useToast } from '../components/Toast.jsx';
+import { friendlyMessage } from '../utils/errors.js';
 import {
-  formatIsoDate,
+  expiryCountdown,
+  formatDate,
   getDaysLeftInIST,
   getSupplierChannels,
 } from '../utils/batchStatus.js';
@@ -18,11 +23,11 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
   const [expiredPage, setExpiredPage] = useState(1);
   const [expiringPage, setExpiringPage] = useState(1);
   const [lowPage, setLowPage] = useState(1);
+  const toast = useToast();
   const [removingId, setRemovingId] = useState(null);
+  const [confirmRemove, setConfirmRemove] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [actionError, setActionError] = useState(null);
-  const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -76,16 +81,15 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
   );
 
   async function removeExpired(medicine) {
-    if (!window.confirm(`Remove expired batch ${medicine.name} (${medicine.batchNo})?`)) return;
     setRemovingId(medicine._id);
-    setActionError(null);
-    setNotice('');
     try {
       await api(`/medicines/${medicine._id}`, { token, method: 'DELETE' });
-      setNotice(`Removed expired batch ${medicine.batchNo}.`);
+      setConfirmRemove(null);
+      toast.success(`Removed expired batch ${medicine.batchNo}.`);
       await load();
     } catch (requestError) {
-      setActionError(requestError);
+      setConfirmRemove(null);
+      toast.error(friendlyMessage(requestError));
     } finally {
       setRemovingId(null);
     }
@@ -107,6 +111,7 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
             type="button"
             onClick={load}
             disabled={loading}
+            aria-label="Refresh dashboard"
           >
             <span className="material-symbols-outlined text-[17px] text-on-surface-variant" aria-hidden="true">
               refresh
@@ -128,19 +133,13 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
 
       <div className="shrink-0 space-y-2 empty:hidden">
         <ErrorMessage error={error} />
-        <ErrorMessage error={actionError} />
-        {notice && (
-          <p
-            className="rounded-md border border-success/30 bg-success-container px-3 py-1.5 font-label text-label-sm text-on-success-container"
-            role="status"
-          >
-            {notice}
-          </p>
-        )}
       </div>
 
       {loading && !dashboard ? (
-        <Loading label="Loading dashboard…" />
+        <div className="space-y-3">
+          <SkeletonCards count={3} label="Loading dashboard…" />
+          <SkeletonRows rows={5} label="Loading dashboard lists…" />
+        </div>
       ) : dashboard ? (
         <>
           {/* Compact Urgent Summary Row */}
@@ -222,8 +221,9 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                   </p>
                 ) : (
                   <>
-                    <table className="w-full table-fixed text-left">
-                      <thead className="border-b border-outline-variant bg-surface-container-low">
+                    <div className="min-h-0 overflow-x-auto">
+<table className="w-full min-w-[640px] table-fixed text-left">
+                      <thead className="sticky top-0 z-10 border-b border-outline-variant bg-surface-container-low">
                         <tr>
                           <th scope="col" className="w-[40%] px-4 py-1.5 font-label text-[11px] uppercase text-on-surface-variant">
                             Medicine / Batch
@@ -253,7 +253,10 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                                 </p>
                               </td>
                               <td className="px-3 py-2 font-mono text-mono-sm tabular-nums text-on-surface">
-                                {formatIsoDate(medicine.expiryDate)}
+                                {formatDate(medicine.expiryDate)}
+                                <p className="font-body text-[11px] text-on-surface-variant">
+                                  {expiryCountdown(medicine.expiryDate)}
+                                </p>
                               </td>
                               <td className="px-3 py-2">
                                 <StatusBadge variant="expired">
@@ -265,7 +268,7 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                                   type="button"
                                   className="button-small-danger"
                                   disabled={removingId === medicine._id}
-                                  onClick={() => removeExpired(medicine)}
+                                  onClick={() => setConfirmRemove(medicine)}
                                 >
                                   {removingId === medicine._id ? '…' : 'Remove'}
                                 </button>
@@ -275,6 +278,7 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                         })}
                       </tbody>
                     </table>
+</div>
                     <Pagination
                       page={safeExpiredPage}
                       totalPages={expiredTotalPages}
@@ -316,7 +320,7 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                         setExpiringSearch(event.target.value);
                         setExpiringPage(1);
                       }}
-                      className="w-full rounded-md border border-outline-variant bg-surface-container-lowest py-1 pl-8 pr-2.5 font-body text-[13px] text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
+                      className="w-full rounded-md border border-outline-variant bg-surface-container-lowest py-1 pl-8 pr-2.5 font-body text-[13px] text-on-surface placeholder:text-on-surface-variant/60 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary"
                     />
                   </div>
                 </div>
@@ -331,8 +335,9 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                   </p>
                 ) : (
                   <div className="flex min-h-0 flex-1 flex-col justify-between">
-                    <table className="w-full table-fixed text-left">
-                      <thead className="border-b border-outline-variant bg-surface-container-low">
+                    <div className="min-h-0 overflow-x-auto">
+<table className="w-full min-w-[640px] table-fixed text-left">
+                      <thead className="sticky top-0 z-10 border-b border-outline-variant bg-surface-container-low">
                         <tr>
                           <th scope="col" className="w-[34%] px-4 py-1.5 font-label text-[11px] uppercase text-on-surface-variant">
                             Medicine / Batch
@@ -363,7 +368,10 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                               </p>
                             </td>
                             <td className="px-3 py-2 font-mono text-mono-sm tabular-nums text-on-surface">
-                              {formatIsoDate(medicine.expiryDate)}
+                              {formatDate(medicine.expiryDate)}
+                              <p className="font-body text-[11px] text-on-surface-variant">
+                                {expiryCountdown(medicine.expiryDate)}
+                              </p>
                             </td>
                             <td className="px-3 py-2">
                               <StatusBadge variant="expiring" icon={null}>
@@ -386,6 +394,7 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
                         ))}
                       </tbody>
                     </table>
+</div>
                     <Pagination
                       page={safeExpiringPage}
                       totalPages={expiringTotalPages}
@@ -499,6 +508,19 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
           Dashboard data is unavailable.
         </p>
       ) : null}
+
+      {confirmRemove && (
+        <ConfirmDialog
+          title="Remove this expired batch?"
+          message={`Remove expired batch ${confirmRemove.name} (${confirmRemove.batchNo}) from your stock? This cannot be undone.`}
+          confirmLabel="Remove batch"
+          busyLabel="Removing…"
+          danger
+          busy={removingId === confirmRemove._id}
+          onConfirm={() => removeExpired(confirmRemove)}
+          onCancel={() => setConfirmRemove(null)}
+        />
+      )}
     </div>
   );
 }

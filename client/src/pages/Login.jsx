@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { api } from '../api/client.js';
 import { ErrorMessage } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
 import PasswordInput from '../components/PasswordInput.jsx';
+import Spinner from '../components/Spinner.jsx';
+import { fieldErrorsFromApi, isBlank, useFormErrors } from '../utils/forms.js';
 
 export default function Login({ onLogin }) {
   const [mode, setMode] = useState(() =>
@@ -21,12 +23,35 @@ export default function Login({ onLogin }) {
   function selectMode(nextMode) {
     if (loading) return;
     setMode(nextMode);
+    clearErrors();
     setError(null);
     setNotice('');
   }
 
+  const validate = useCallback((values) => {
+    const found = {};
+    if (signingUp && isBlank(values.name)) found.name = 'Enter your full name.';
+    if (isBlank(values.email)) found.email = 'Enter your email address.';
+    else if (!/^\S+@\S+\.\S+$/.test(values.email.trim())) found.email = 'Enter a valid email address, like name@example.com.';
+    if (!requestingReset) {
+      if (!values.password) found.password = 'Enter your password.';
+      else if (signingUp && values.password.length < 6) found.password = 'Use at least 6 characters.';
+    }
+    return found;
+  }, [signingUp, requestingReset]);
+  const { errors, setErrors, validateAll, checkField, clearErrors } = useFormErrors(validate);
+  const values = { name, email, password };
+
+  function changed(setter, field) {
+    return (event) => {
+      setter(event.target.value);
+      if (errors[field]) checkField(field, { ...values, [field]: event.target.value });
+    };
+  }
+
   async function submit(event) {
     event.preventDefault();
+    if (!validateAll(values, event.currentTarget)) return;
     setLoading(true);
     setError(null);
     setNotice('');
@@ -46,6 +71,8 @@ export default function Login({ onLogin }) {
       });
       onLogin(token);
     } catch (requestError) {
+      const serverFields = fieldErrorsFromApi(requestError);
+      if (Object.keys(serverFields).length > 0) setErrors(serverFields);
       setError(requestError);
     } finally {
       setLoading(false);
@@ -116,33 +143,40 @@ export default function Login({ onLogin }) {
           </p>
         </div>
 
-        <form className="flex flex-col gap-3" onSubmit={submit} autoComplete="off">
+        <form className="flex flex-col gap-3" onSubmit={submit} autoComplete="off" noValidate>
           {signingUp && !requestingReset && (
             <Field
               label="Full name"
+              name="name"
+              error={errors.name}
+              onBlur={() => checkField('name', values)}
               type="text"
               autoComplete="name"
               maxLength="100"
               placeholder="e.g. Rajesh Sharma"
-              required
               value={name}
-              onChange={(event) => setName(event.target.value)}
+              onChange={changed(setName, 'name')}
             />
           )}
           <Field
             label="Email"
+            name="email"
+            error={errors.email}
+            onBlur={() => checkField('email', values)}
             type="email"
             autoComplete="off"
             placeholder="Enter email"
             readOnly={!credentialFieldsEnabled}
             onFocus={() => setCredentialFieldsEnabled(true)}
-            required
             value={email}
-            onChange={(event) => setEmail(event.target.value)}
+            onChange={changed(setEmail, 'email')}
           />
           {!requestingReset && (
             <PasswordInput
               label="Password"
+              name="password"
+              error={errors.password}
+              onBlur={() => checkField('password', values)}
               autoComplete="off"
               placeholder="Enter password"
               readOnly={!credentialFieldsEnabled}
@@ -150,9 +184,8 @@ export default function Login({ onLogin }) {
               minLength={signingUp ? 6 : undefined}
               maxLength={signingUp ? 72 : undefined}
               hint={signingUp ? 'Use at least 6 characters.' : undefined}
-              required
               value={password}
-              onChange={(event) => setPassword(event.target.value)}
+              onChange={changed(setPassword, 'password')}
             />
           )}
 
@@ -167,6 +200,7 @@ export default function Login({ onLogin }) {
           )}
 
           <button className="button-primary mt-1 w-full" type="submit" disabled={loading}>
+            {loading && <Spinner />}
             {loading
               ? requestingReset
                 ? 'Sending request…'

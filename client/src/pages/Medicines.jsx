@@ -1,16 +1,50 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api/client.js';
-import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
+import { EmptyState, ErrorMessage } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
 import Pagination from '../components/Pagination.jsx';
+import { SkeletonRows } from '../components/Skeleton.jsx';
+import Spinner from '../components/Spinner.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
+import { useToast } from '../components/Toast.jsx';
+import { friendlyMessage } from '../utils/errors.js';
+import { fieldErrorsFromApi, isBlank, isWholeNumber, useFormErrors } from '../utils/forms.js';
 import {
+  expiryCountdown,
+  formatDate,
   formatIsoDate,
   getBatchStatus,
+  getTodayISTString,
   isLowStock,
 } from '../utils/batchStatus.js';
 
 const PAGE_SIZE = 7;
+const STATUS_FILTERS = ['expired', 'expiring', 'low'];
+
+function readUrlFilters() {
+  const params = new URLSearchParams(window.location.search);
+  const filter = params.get('filter');
+  return {
+    q: params.get('q') || '',
+    filter: STATUS_FILTERS.includes(filter) ? filter : 'all',
+    supplier: params.get('supplier') || '',
+  };
+}
+
+function validateMedicine(values) {
+  const found = {};
+  if (isBlank(values.name)) found.name = 'Enter the medicine name.';
+  if (isBlank(values.batchNo)) found.batchNo = 'Enter the batch number.';
+  if (isBlank(values.quantity)) found.quantity = 'Enter the quantity in stock.';
+  else if (!isWholeNumber(values.quantity)) found.quantity = 'Quantity must be a whole number, 0 or more.';
+  if (!isBlank(values.price) && !(Number(values.price) >= 0)) found.price = 'Price must be 0 or more.';
+  if (isBlank(values.expiryDate)) found.expiryDate = 'Choose the expiry date.';
+  else if (values.expiryDate < getTodayISTString()) found.expiryDate = 'Expiry date cannot be in the past.';
+  if (isBlank(values.reorderLevel)) found.reorderLevel = 'Enter the reorder level.';
+  else if (!isWholeNumber(values.reorderLevel)) found.reorderLevel = 'Reorder level must be a whole number, 0 or more.';
+  return found;
+}
 
 const emptyForm = () => ({
   name: '',
@@ -40,9 +74,12 @@ function medicineForm(medicine) {
 
 export default function Medicines({ token }) {
   const [medicines, setMedicines] = useState([]);
-  const [search, setSearch] = useState('');
-  const [supplierFilter, setSupplierFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
+  const [initialFilters] = useState(readUrlFilters);
+  const [search, setSearch] = useState(initialFilters.q);
+  const [supplierFilter, setSupplierFilter] = useState(initialFilters.supplier);
+  const [statusFilter, setStatusFilter] = useState(initialFilters.filter);
+  const { errors, setErrors, validateAll, checkField, clearErrors } = useFormErrors(validateMedicine);
+  const formDialogRef = useRef(null);
   const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -59,10 +96,11 @@ export default function Medicines({ token }) {
   const suggestionInputFocusedRef = useRef(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const toast = useToast();
   const [deletingId, setDeletingId] = useState(null);
+  const [confirmDelete, setConfirmDelete] = useState(null);
   const [error, setError] = useState(null);
   const [actionError, setActionError] = useState(null);
-  const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -181,6 +219,39 @@ export default function Medicines({ token }) {
     };
   }, [editingId, form.expiryDate, form.name, formOpen, token]);
 
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const entries = [['q', search.trim()], ['filter', statusFilter === 'all' ? '' : statusFilter], ['supplier', supplierFilter]];
+    for (const [key, value] of entries) {
+      if (value) params.set(key, value);
+      else params.delete(key);
+    }
+    const query = params.toString();
+    window.history.replaceState(
+      window.history.state,
+      '',
+      `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
+    );
+  }, [search, statusFilter, supplierFilter]);
+
+  useEffect(() => {
+    if (!formOpen) return undefined;
+    const trigger = document.activeElement;
+    formDialogRef.current?.querySelector('input:not([type=hidden])')?.focus();
+    function handleKeyDown(event) {
+      if (event.key === 'Escape' && !saving) {
+        event.preventDefault();
+        closePanel();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      if (trigger instanceof HTMLElement && document.contains(trigger)) trigger.focus();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formOpen, saving]);
+
   const enrichedMedicines = useMemo(() => (
     medicines.map((medicine) => ({
       ...medicine,
@@ -227,7 +298,9 @@ export default function Medicines({ token }) {
   ), [medicines]);
 
   function updateField(event) {
-    setForm((current) => ({ ...current, [event.target.name]: event.target.value }));
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: value }));
+    if (errors[name]) checkField(name, { ...form, [name]: value });
   }
 
   function openAddModal() {
@@ -239,6 +312,7 @@ export default function Medicines({ token }) {
     setSuggestedBatchNo('');
     lastSuggestedBatchRef.current = '';
     setActionError(null);
+    clearErrors();
     setFormOpen(true);
   }
 
@@ -252,6 +326,7 @@ export default function Medicines({ token }) {
     setSuggestedBatchNo('');
     lastSuggestedBatchRef.current = '';
     setActionError(null);
+    clearErrors();
   }
 
   function startEdit(medicine) {
@@ -261,7 +336,6 @@ export default function Medicines({ token }) {
     setForm(medicineForm(medicine));
     setFormOpen(true);
     setActionError(null);
-    setNotice('');
   }
 
   function clearFields() {
@@ -291,9 +365,9 @@ export default function Medicines({ token }) {
 
   async function submit(event) {
     event.preventDefault();
+    if (!validateAll(form, event.currentTarget)) return;
     setSaving(true);
     setActionError(null);
-    setNotice('');
     const body = {
       ...form,
       quantity: Number(form.quantity),
@@ -307,7 +381,7 @@ export default function Medicines({ token }) {
         method: editingId ? 'PUT' : 'POST',
         body,
       });
-      setNotice(editingId ? 'Medicine batch updated.' : 'Medicine batch added.');
+      toast.success(editingId ? 'Medicine batch updated.' : 'Medicine batch added.');
       setEditingId(null);
       setForm(emptyForm());
       setSuggestions([]);
@@ -317,22 +391,28 @@ export default function Medicines({ token }) {
       await load();
     } catch (requestError) {
       setActionError(requestError);
+      setErrors({
+        ...fieldErrorsFromApi(requestError),
+        ...(requestError.code === 'DUPLICATE_BATCH' ? { batchNo: friendlyMessage(requestError) } : {}),
+        ...(requestError.code === 'PAST_EXPIRY_DATE' ? { expiryDate: friendlyMessage(requestError) } : {}),
+      });
+      toast.error(friendlyMessage(requestError));
     } finally {
       setSaving(false);
     }
   }
 
   async function remove(medicine) {
-    if (!window.confirm(`Delete ${medicine.name} · batch ${medicine.batchNo}?`)) return;
     setDeletingId(medicine._id);
     setActionError(null);
-    setNotice('');
     try {
       await api(`/medicines/${medicine._id}`, { token, method: 'DELETE' });
-      setNotice('Medicine batch deleted.');
+      setConfirmDelete(null);
+      toast.success(`Deleted ${medicine.name} (batch ${medicine.batchNo}).`);
       await load();
     } catch (requestError) {
-      setActionError(requestError);
+      setConfirmDelete(null);
+      toast.error(friendlyMessage(requestError));
     } finally {
       setDeletingId(null);
     }
@@ -361,6 +441,7 @@ export default function Medicines({ token }) {
             className="button-secondary"
             onClick={load}
             disabled={loading}
+            aria-label="Refresh medicines"
           >
             <span className="material-symbols-outlined text-[17px] text-on-surface-variant" aria-hidden="true">
               refresh
@@ -375,15 +456,6 @@ export default function Medicines({ token }) {
           </button>
         </div>
       </section>
-
-      {notice && (
-        <p
-          className="shrink-0 rounded-md border border-success/30 bg-success-container px-3 py-1.5 font-label text-label-sm text-on-success-container"
-          role="status"
-        >
-          {notice}
-        </p>
-      )}
 
       {/* Single-Row Search, Supplier & Status Filter Bar */}
       <section className="flex shrink-0 flex-wrap items-center gap-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest px-3 py-2 shadow-sm">
@@ -457,17 +529,18 @@ export default function Medicines({ token }) {
       <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest shadow-sm">
         <div className="shrink-0 px-4 pt-3 empty:hidden">
           <ErrorMessage error={error} />
-          {!formOpen && <ErrorMessage error={actionError} />}
+          {!formOpen && actionError && <ErrorMessage error={actionError} quiet />}
         </div>
 
         {loading && medicines.length === 0 ? (
           <div className="px-4">
-            <Loading label="Loading medicines…" />
+            <SkeletonRows rows={7} label="Loading medicines…" />
           </div>
         ) : (
           <div className="flex min-h-0 flex-1 flex-col justify-between overflow-hidden">
-            <table className="w-full table-fixed text-left">
-              <thead className="border-b border-outline-variant bg-surface-container-low">
+            <div className="min-h-0 flex-1 overflow-auto">
+            <table className="w-full min-w-[820px] table-fixed text-left">
+              <thead className="sticky top-0 z-10 border-b border-outline-variant bg-surface-container-low">
                 <tr>
                   <th scope="col" className="w-[26%] px-4 py-2 font-label text-[11px] uppercase text-on-surface-variant">
                     Medicine / Batch
@@ -514,7 +587,10 @@ export default function Medicines({ token }) {
                       </span>
                     </td>
                     <td className="px-3 py-2 font-mono text-mono-sm tabular-nums text-on-surface">
-                      {formatIsoDate(medicine.expiryDate)}
+                      {formatDate(medicine.expiryDate)}
+                      <p className="font-body text-[11px] text-on-surface-variant">
+                        {expiryCountdown(medicine.expiryDate)}
+                      </p>
                     </td>
                     <td className="px-3 py-2">
                       <StatusBadge variant={medicine._status.kind}>
@@ -543,7 +619,7 @@ export default function Medicines({ token }) {
                         <button
                           type="button"
                           className="button-small-danger"
-                          onClick={() => remove(medicine)}
+                          onClick={() => setConfirmDelete(medicine)}
                           disabled={deletingId === medicine._id}
                         >
                           {deletingId === medicine._id ? '…' : 'Delete'}
@@ -554,6 +630,7 @@ export default function Medicines({ token }) {
                 ))}
               </tbody>
             </table>
+            </div>
 
             {!loading && visibleMedicines.length === 0 && (
               <div className="px-4">
@@ -579,7 +656,8 @@ export default function Medicines({ token }) {
       {/* Modal Add / Edit Medicine Batch Form (prevents page scrolling) */}
       {formOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-on-surface/35 p-4 backdrop-blur-[1px]"
+          ref={formDialogRef}
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-on-surface/35 p-4 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
           aria-labelledby="medicine-modal-title"
@@ -594,12 +672,12 @@ export default function Medicines({ token }) {
                   Each batch needs a unique number and a future expiry date.
                 </p>
               </div>
-              <button type="button" onClick={closePanel} className="button-small">
+              <button type="button" onClick={closePanel} className="button-small" disabled={saving}>
                 Close
               </button>
             </div>
 
-            <form className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={submit}>
+            <form className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={submit} noValidate>
               {editingId ? (
                 <Field
                   label="Medicine name"
@@ -608,6 +686,8 @@ export default function Medicines({ token }) {
                   required
                   value={form.name}
                   onChange={updateField}
+                  error={errors.name}
+                  onBlur={() => checkField('name', form)}
                 />
               ) : (
                 <div className="relative flex flex-col gap-1.5 sm:col-span-2 lg:col-span-2">
@@ -622,6 +702,8 @@ export default function Medicines({ token }) {
                     autoComplete="off"
                     required
                     value={form.name}
+                    aria-invalid={errors.name ? 'true' : undefined}
+                    aria-describedby={errors.name ? 'medicine-name-error' : undefined}
                     aria-autocomplete="list"
                     aria-expanded={suggestionsOpen}
                     aria-controls="medicine-name-suggestions"
@@ -636,11 +718,16 @@ export default function Medicines({ token }) {
                     onBlur={() => {
                       suggestionInputFocusedRef.current = false;
                       setSuggestionsOpen(false);
+                      checkField('name', form);
                     }}
                   />
-                  <span className="font-body text-label-sm text-on-surface-variant">
-                    Type at least 2 characters to search your saved medicine names.
-                  </span>
+                  {errors.name ? (
+                    <span id="medicine-name-error" className="font-body text-label-sm text-error">{errors.name}</span>
+                  ) : (
+                    <span className="font-body text-label-sm text-on-surface-variant">
+                      Type at least 2 characters to search your saved medicine names.
+                    </span>
+                  )}
                   {suggestionsOpen && (
                     <div
                       id="medicine-name-suggestions"
@@ -692,6 +779,8 @@ export default function Medicines({ token }) {
                 required
                 value={form.batchNo}
                 onChange={updateField}
+                error={errors.batchNo}
+                onBlur={() => checkField('batchNo', form)}
                 hint={form.batchNo === suggestedBatchNo && suggestedBatchNo
                   ? 'Suggested, you can change it.'
                   : undefined}
@@ -717,6 +806,8 @@ export default function Medicines({ token }) {
                 required
                 value={form.quantity}
                 onChange={updateField}
+                error={errors.quantity}
+                onBlur={() => checkField('quantity', form)}
               />
               <Field
                 label="Price per unit"
@@ -728,6 +819,8 @@ export default function Medicines({ token }) {
                 placeholder="0"
                 value={form.price}
                 onChange={updateField}
+                error={errors.price}
+                onBlur={() => checkField('price', form)}
               />
               <Field
                 label="Expiry date"
@@ -737,6 +830,8 @@ export default function Medicines({ token }) {
                 required
                 value={form.expiryDate}
                 onChange={updateField}
+                error={errors.expiryDate}
+                onBlur={() => checkField('expiryDate', form)}
               />
               <Field
                 label="Reorder level"
@@ -748,6 +843,8 @@ export default function Medicines({ token }) {
                 required
                 value={form.reorderLevel}
                 onChange={updateField}
+                error={errors.reorderLevel}
+                onBlur={() => checkField('reorderLevel', form)}
               />
               <Field
                 label="Supplier name"
@@ -756,6 +853,8 @@ export default function Medicines({ token }) {
                 className="sm:col-span-2 lg:col-span-2"
                 value={form.supplierName}
                 onChange={updateField}
+                error={errors.supplierName}
+                onBlur={() => checkField('supplierName', form)}
               />
               <Field
                 label="Supplier phone"
@@ -765,6 +864,8 @@ export default function Medicines({ token }) {
                 placeholder="+91 98200 11223"
                 value={form.supplierPhone}
                 onChange={updateField}
+                error={errors.supplierPhone}
+                onBlur={() => checkField('supplierPhone', form)}
               />
               <Field
                 label="Supplier email"
@@ -773,14 +874,17 @@ export default function Medicines({ token }) {
                 placeholder="orders@medplus.in"
                 value={form.supplierEmail}
                 onChange={updateField}
+                error={errors.supplierEmail}
+                onBlur={() => checkField('supplierEmail', form)}
               />
 
               <div className="empty:hidden sm:col-span-2 lg:col-span-4">
-                <ErrorMessage error={actionError} />
+                <ErrorMessage error={actionError} quiet />
               </div>
 
               <div className="flex items-center gap-2 pt-2 sm:col-span-2 lg:col-span-4">
                 <button className="button-primary" type="submit" disabled={saving}>
+                  {saving && <Spinner />}
                   {saving ? 'Saving…' : editingId ? 'Save changes' : 'Add medicine'}
                 </button>
                 <button
@@ -795,6 +899,19 @@ export default function Medicines({ token }) {
             </form>
           </section>
         </div>
+      )}
+
+      {confirmDelete && (
+        <ConfirmDialog
+          title="Delete this medicine batch?"
+          message={`Delete ${confirmDelete.name} (batch ${confirmDelete.batchNo}) from your stock? This cannot be undone.`}
+          confirmLabel="Delete batch"
+          busyLabel="Deleting…"
+          danger
+          busy={deletingId === confirmDelete._id}
+          onConfirm={() => remove(confirmDelete)}
+          onCancel={() => setConfirmDelete(null)}
+        />
       )}
     </div>
   );

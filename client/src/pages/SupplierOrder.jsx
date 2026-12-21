@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
-import { ErrorMessage, Loading } from '../components/Feedback.jsx';
+import { ErrorMessage } from '../components/Feedback.jsx';
+import { SkeletonRows } from '../components/Skeleton.jsx';
+import Spinner from '../components/Spinner.jsx';
+import { formatIstTimestamp } from '../utils/batchStatus.js';
 
 const supplierOrderUrl = new URL(window.location.href);
 const supplierOrderToken = supplierOrderUrl.searchParams.get('token') || '';
@@ -18,7 +21,7 @@ if (
 }
 
 function formatOrderDate(value) {
-  return value ? new Date(value).toLocaleString() : '—';
+  return value ? formatIstTimestamp(value) : '—';
 }
 
 export default function SupplierOrder() {
@@ -62,7 +65,7 @@ export default function SupplierOrder() {
           Supplier order
         </h1>
         {loading ? (
-          <Loading label="Loading order details…" />
+          <SkeletonRows rows={4} label="Loading order details…" />
         ) : error && !order ? (
           <p className="mt-4 font-body text-body-md text-on-surface-variant" role="alert">
             This order is unavailable. The link may be invalid, expired, or already used.
@@ -98,6 +101,7 @@ export default function SupplierOrder() {
                   onClick={markDispatched}
                   disabled={dispatching}
                 >
+                  {dispatching && <Spinner />}
                   {dispatching ? 'Marking dispatched…' : 'Mark as dispatched'}
                 </button>
               </>

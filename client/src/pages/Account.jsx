@@ -3,20 +3,31 @@ import { api } from '../api/client.js';
 import { ErrorMessage, Loading } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
 import PasswordInput from '../components/PasswordInput.jsx';
+import Spinner from '../components/Spinner.jsx';
+import { useToast } from '../components/Toast.jsx';
+import { friendlyMessage } from '../utils/errors.js';
+import { fieldErrorsFromApi, isBlank, useFormErrors } from '../utils/forms.js';
 
-function SuccessMessage({ children }) {
-  if (!children) return null;
-  return (
-    <p
-      className="rounded-md border border-success/30 bg-success-container px-3 py-2 font-label text-label-sm text-on-success-container"
-      role="status"
-    >
-      {children}
-    </p>
-  );
+function validateProfile(values) {
+  const found = {};
+  if (isBlank(values.name)) found.name = 'Enter your full name.';
+  if (isBlank(values.email)) found.email = 'Enter your email address.';
+  else if (!/^\S+@\S+\.\S+$/.test(values.email.trim())) found.email = 'Enter a valid email address, like name@example.com.';
+  return found;
+}
+
+function validatePassword(values) {
+  const found = {};
+  if (!values.currentPassword) found.currentPassword = 'Enter your current password.';
+  if (!values.newPassword) found.newPassword = 'Enter a new password.';
+  else if (values.newPassword.length < 8) found.newPassword = 'Use at least 8 characters.';
+  return found;
 }
 
 export default function Account({ token }) {
+  const toast = useToast();
+  const profileForm = useFormErrors(validateProfile);
+  const passwordForm = useFormErrors(validatePassword);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -26,8 +37,6 @@ export default function Account({ token }) {
   const [changingPassword, setChangingPassword] = useState(false);
   const [profileError, setProfileError] = useState(null);
   const [passwordError, setPasswordError] = useState(null);
-  const [profileNotice, setProfileNotice] = useState('');
-  const [passwordNotice, setPasswordNotice] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -53,9 +62,9 @@ export default function Account({ token }) {
 
   async function updateProfile(event) {
     event.preventDefault();
+    if (!profileForm.validateAll({ name, email }, event.currentTarget)) return;
     setSavingProfile(true);
     setProfileError(null);
-    setProfileNotice('');
     try {
       const { user } = await api('/auth/me', {
         token,
@@ -64,9 +73,11 @@ export default function Account({ token }) {
       });
       setName(user.name);
       setEmail(user.email);
-      setProfileNotice('Account details updated.');
+      toast.success('Account details updated.');
     } catch (requestError) {
+      profileForm.setErrors(fieldErrorsFromApi(requestError));
       setProfileError(requestError);
+      toast.error(friendlyMessage(requestError));
     } finally {
       setSavingProfile(false);
     }
@@ -74,9 +85,9 @@ export default function Account({ token }) {
 
   async function updatePassword(event) {
     event.preventDefault();
+    if (!passwordForm.validateAll({ currentPassword, newPassword }, event.currentTarget)) return;
     setChangingPassword(true);
     setPasswordError(null);
-    setPasswordNotice('');
     try {
       await api('/auth/password', {
         token,
@@ -85,9 +96,11 @@ export default function Account({ token }) {
       });
       setCurrentPassword('');
       setNewPassword('');
-      setPasswordNotice('Password changed successfully.');
+      toast.success('Password changed successfully.');
     } catch (requestError) {
+      passwordForm.setErrors(fieldErrorsFromApi(requestError));
       setPasswordError(requestError);
+      toast.error(friendlyMessage(requestError));
     } finally {
       setChangingPassword(false);
     }
@@ -110,30 +123,40 @@ export default function Account({ token }) {
             <h2 className="font-headline text-[18px] font-semibold text-on-surface">
               Account details
             </h2>
-            <form className="mt-4 flex flex-col gap-4" onSubmit={updateProfile}>
+            <form className="mt-4 flex flex-col gap-4" onSubmit={updateProfile} noValidate>
               <Field
                 label="Full name"
+                name="name"
                 type="text"
                 autoComplete="name"
                 maxLength="100"
-                required
+                error={profileForm.errors.name}
+                onBlur={() => profileForm.checkField('name', { name, email })}
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  if (profileForm.errors.name) profileForm.checkField('name', { name: event.target.value, email });
+                }}
                 disabled={savingProfile}
               />
               <Field
                 label="Email"
+                name="email"
                 type="email"
                 autoComplete="email"
-                required
+                error={profileForm.errors.email}
+                onBlur={() => profileForm.checkField('email', { name, email })}
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(event) => {
+                  setEmail(event.target.value);
+                  if (profileForm.errors.email) profileForm.checkField('email', { name, email: event.target.value });
+                }}
                 disabled={savingProfile}
               />
-              <ErrorMessage error={profileError} />
-              <SuccessMessage>{profileNotice}</SuccessMessage>
+              <ErrorMessage error={profileError} quiet />
               <div>
                 <button className="button-primary" type="submit" disabled={savingProfile}>
+                  {savingProfile && <Spinner />}
                   {savingProfile ? 'Saving…' : 'Save account details'}
                 </button>
               </div>
@@ -145,29 +168,38 @@ export default function Account({ token }) {
           <h2 className="font-headline text-[18px] font-semibold text-on-surface">
             Change password
           </h2>
-          <form className="mt-4 flex flex-col gap-4" onSubmit={updatePassword}>
+          <form className="mt-4 flex flex-col gap-4" onSubmit={updatePassword} noValidate>
             <PasswordInput
               label="Current password"
+              name="currentPassword"
               autoComplete="current-password"
-              required
+              error={passwordForm.errors.currentPassword}
+              onBlur={() => passwordForm.checkField('currentPassword', { currentPassword, newPassword })}
               value={currentPassword}
-              onChange={(event) => setCurrentPassword(event.target.value)}
+              onChange={(event) => {
+                setCurrentPassword(event.target.value);
+                if (passwordForm.errors.currentPassword) passwordForm.checkField('currentPassword', { currentPassword: event.target.value, newPassword });
+              }}
               disabled={changingPassword}
             />
             <PasswordInput
               label="New password"
+              name="newPassword"
               autoComplete="new-password"
-              minLength="8"
-              required
+              error={passwordForm.errors.newPassword}
+              onBlur={() => passwordForm.checkField('newPassword', { currentPassword, newPassword })}
               hint="Use at least 8 characters."
               value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
+              onChange={(event) => {
+                setNewPassword(event.target.value);
+                if (passwordForm.errors.newPassword) passwordForm.checkField('newPassword', { currentPassword, newPassword: event.target.value });
+              }}
               disabled={changingPassword}
             />
-            <ErrorMessage error={passwordError} />
-            <SuccessMessage>{passwordNotice}</SuccessMessage>
+            <ErrorMessage error={passwordError} quiet />
             <div>
               <button className="button-primary" type="submit" disabled={changingPassword}>
+                {changingPassword && <Spinner />}
                 {changingPassword ? 'Changing password…' : 'Change password'}
               </button>
             </div>

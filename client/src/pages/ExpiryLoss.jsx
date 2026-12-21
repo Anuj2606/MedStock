@@ -108,8 +108,8 @@ export default function ExpiryLoss({ token }) {
               </p>
             )}
             <div className="min-h-0 flex-1 overflow-auto">
-              <table className="w-full table-fixed text-left">
-                <thead className="sticky top-0 border-b border-outline-variant bg-surface-container-low">
+              <table className="w-full min-w-[640px] table-fixed text-left">
+                <thead className="sticky top-0 z-10 border-b border-outline-variant bg-surface-container-low">
                   <tr>
                     <th scope="col" className="w-[30%] px-4 py-2 font-label text-[11px] uppercase text-on-surface-variant">
                       Medicine

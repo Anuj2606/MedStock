@@ -20,12 +20,24 @@ export async function api(path, { token, body, ...options } = {}) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${apiBaseUrl}${path}`, {
-    ...options,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const payload = await response.json();
+  let response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, {
+      ...options,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (networkError) {
+    if (networkError?.name === 'AbortError') throw networkError;
+    throw new ApiError('Cannot reach the server.', { code: 'NETWORK_ERROR' });
+  }
+  const payload = await response.json().catch(() => null);
+  if (payload === null) {
+    throw new ApiError('Unexpected server response.', {
+      status: response.status,
+      code: 'BAD_RESPONSE',
+    });
+  }
 
   if (!response.ok) {
     const code = payload.error?.code;
@@ -48,9 +60,15 @@ export async function apiBlob(path, { token, ...options } = {}) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers });
+  let response;
+  try {
+    response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers });
+  } catch (networkError) {
+    if (networkError?.name === 'AbortError') throw networkError;
+    throw new ApiError('Cannot reach the server.', { code: 'NETWORK_ERROR' });
+  }
   if (!response.ok) {
-    const payload = await response.json();
+    const payload = await response.json().catch(() => ({}));
     const code = payload.error?.code;
     const message = response.status === 404 && code === 'NOT_FOUND'
       ? 'This item is unavailable or you do not have access to it.'

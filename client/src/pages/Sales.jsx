@@ -1,10 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, apiBlob } from '../api/client.js';
+import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
+import { SkeletonRows } from '../components/Skeleton.jsx';
+import Spinner from '../components/Spinner.jsx';
 import Pagination from '../components/Pagination.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
+import { useToast } from '../components/Toast.jsx';
+import { friendlyMessage } from '../utils/errors.js';
+import { fieldErrorsFromApi, isBlank, isWholeNumber, useFormErrors } from '../utils/forms.js';
 import {
-  formatIsoDate,
+  expiryCountdown,
+  formatDate,
   formatIstShortTime,
   formatIstTimestamp,
   getBatchStatus,
@@ -13,7 +20,18 @@ import {
 
 const HISTORY_PAGE_SIZE = 7;
 
+function validateSale(values) {
+  const found = {};
+  if (!values.medicineId) found.medicineId = 'Choose a medicine batch.';
+  if (isBlank(values.quantity) || !isWholeNumber(values.quantity) || Number(values.quantity) < 1) {
+    found.quantity = 'Enter a whole number of 1 or more.';
+  }
+  if (isBlank(values.soldBy)) found.soldBy = 'Enter who made this sale.';
+  return found;
+}
+
 export default function Sales({ token, initialMedicineId = '' }) {
+  const { errors, setErrors, validateAll, checkField } = useFormErrors(validateSale);
   const [medicines, setMedicines] = useState([]);
   const [sales, setSales] = useState([]);
   const [medicineId, setMedicineId] = useState(initialMedicineId);
@@ -24,7 +42,9 @@ export default function Sales({ token, initialMedicineId = '' }) {
   const [loading, setLoading] = useState(true);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const toast = useToast();
   const [returningId, setReturningId] = useState(null);
+  const [confirmReturn, setConfirmReturn] = useState(null);
   const [error, setError] = useState(null);
   const [historyError, setHistoryError] = useState(null);
   const [exportError, setExportError] = useState(null);
@@ -32,7 +52,6 @@ export default function Sales({ token, initialMedicineId = '' }) {
   const [exportTo, setExportTo] = useState('');
   const [exportLoading, setExportLoading] = useState(false);
   const [actionError, setActionError] = useState(null);
-  const [notice, setNotice] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -101,16 +120,16 @@ export default function Sales({ token, initialMedicineId = '' }) {
   async function submit(event) {
     event.preventDefault();
     if (saleBlocked) return;
+    if (!validateAll({ medicineId, quantity, soldBy }, event.currentTarget)) return;
     setSaving(true);
     setActionError(null);
-    setNotice('');
     try {
       const result = await api('/sales', {
         token,
         method: 'POST',
         body: { medicineId, quantity: Number(quantity), soldBy: soldBy.trim() },
       });
-      setNotice(
+      toast.success(
         `Sale recorded: ${result.sale.quantity} unit${result.sale.quantity === 1 ? '' : 's'} across ${result.sale.allocations.length} batch${result.sale.allocations.length === 1 ? '' : 'es'}.`,
       );
       setQuantity('1');
@@ -118,22 +137,24 @@ export default function Sales({ token, initialMedicineId = '' }) {
       await loadHistory();
     } catch (requestError) {
       setActionError(requestError);
+      setErrors(fieldErrorsFromApi(requestError));
+      toast.error(friendlyMessage(requestError));
     } finally {
       setSaving(false);
     }
   }
 
   async function restoreStock(sale) {
-    if (!window.confirm(`Restore stock for ${sale.medicineName || 'this sale'} (${sale.quantity} unit${sale.quantity === 1 ? '' : 's'})?`)) {
-      return;
-    }
     setReturningId(sale._id);
     setHistoryError(null);
     try {
       await api(`/sales/${sale._id}/return`, { token, method: 'POST' });
+      setConfirmReturn(null);
+      toast.success(`Sale returned. Stock restored for ${sale.medicineName || 'this sale'}.`);
       await Promise.all([load(), loadHistory()]);
     } catch (requestError) {
-      setHistoryError(requestError);
+      setConfirmReturn(null);
+      toast.error(friendlyMessage(requestError));
     } finally {
       setReturningId(null);
     }
@@ -233,24 +254,25 @@ export default function Sales({ token, initialMedicineId = '' }) {
             ) : medicines.length === 0 ? (
               <EmptyState>Add medicines before recording a sale.</EmptyState>
             ) : (
-              <form className="mt-4 flex min-h-0 flex-1 flex-col gap-3.5" onSubmit={submit}>
+              <form className="mt-4 flex min-h-0 flex-1 flex-col gap-3.5" onSubmit={submit} noValidate>
                 <label className="flex flex-col gap-1">
                   <span className="font-label text-label-lg text-on-surface">Medicine batch</span>
                   <select
-                    className="input-control"
-                    required
+                    className={`input-control ${errors.medicineId ? 'border-error' : ''}`}
+                    name="medicineId"
+                    aria-invalid={errors.medicineId ? 'true' : undefined}
                     value={medicineId}
                     onChange={(event) => {
                       setMedicineId(event.target.value);
                       setActionError(null);
-                      setNotice('');
+                      if (errors.medicineId) checkField('medicineId', { medicineId: event.target.value, quantity, soldBy });
                     }}
                   >
                     {medicines.map((medicine) => {
                       const status = getBatchStatus(medicine);
                       const expText = status.kind === 'expired'
-                        ? `EXPIRED ${formatIsoDate(medicine.expiryDate)}`
-                        : `expires ${formatIsoDate(medicine.expiryDate)}`;
+                        ? `EXPIRED ${formatDate(medicine.expiryDate)} (${expiryCountdown(medicine.expiryDate)})`
+                        : `expires ${formatDate(medicine.expiryDate)} (${expiryCountdown(medicine.expiryDate)})`;
                       return (
                         <option value={medicine._id} key={medicine._id}>
                           {medicine.name} · {medicine.batchNo} · {medicine.quantity} in stock · {expText}
@@ -258,6 +280,9 @@ export default function Sales({ token, initialMedicineId = '' }) {
                       );
                     })}
                   </select>
+                  {errors.medicineId && (
+                    <span className="font-body text-label-sm text-error">{errors.medicineId}</span>
+                  )}
                 </label>
 
                 {selected && selectedStatus && (
@@ -284,7 +309,10 @@ export default function Sales({ token, initialMedicineId = '' }) {
                           Expiry date
                         </p>
                         <p className="font-mono text-title-md tabular-nums text-on-surface">
-                          {formatIsoDate(selected.expiryDate)}
+                          {formatDate(selected.expiryDate)}
+                        </p>
+                        <p className="font-body text-label-sm text-on-surface-variant">
+                          {expiryCountdown(selected.expiryDate)}
                         </p>
                       </div>
                     </div>
@@ -321,38 +349,46 @@ export default function Sales({ token, initialMedicineId = '' }) {
                       Quantity to sell
                     </span>
                     <input
-                      className="input-control-mono tabular-nums"
+                      className={`input-control-mono tabular-nums ${errors.quantity ? 'border-error' : ''}`}
+                      name="quantity"
                       type="number"
                       min="1"
                       step="1"
-                      required
+                      aria-invalid={errors.quantity ? 'true' : undefined}
                       value={quantity}
-                      onChange={(event) => setQuantity(event.target.value)}
+                      onChange={(event) => {
+                        setQuantity(event.target.value);
+                        if (errors.quantity) checkField('quantity', { medicineId, quantity: event.target.value, soldBy });
+                      }}
+                      onBlur={() => checkField('quantity', { medicineId, quantity, soldBy })}
                     />
+                    {errors.quantity && (
+                      <span className="font-body text-label-sm text-error">{errors.quantity}</span>
+                    )}
                   </label>
 
                   <label className="flex flex-col gap-1">
                     <span className="font-label text-label-lg text-on-surface">Sold by</span>
                     <input
-                      className="input-control"
+                      className={`input-control ${errors.soldBy ? 'border-error' : ''}`}
+                      name="soldBy"
                       type="text"
                       maxLength="100"
-                      required
+                      aria-invalid={errors.soldBy ? 'true' : undefined}
                       value={soldBy}
-                      onChange={(event) => setSoldBy(event.target.value)}
+                      onChange={(event) => {
+                        setSoldBy(event.target.value);
+                        if (errors.soldBy) checkField('soldBy', { medicineId, quantity, soldBy: event.target.value });
+                      }}
+                      onBlur={() => checkField('soldBy', { medicineId, quantity, soldBy })}
                     />
+                    {errors.soldBy && (
+                      <span className="font-body text-label-sm text-error">{errors.soldBy}</span>
+                    )}
                   </label>
                 </div>
 
-                <ErrorMessage error={actionError} />
-                {notice && (
-                  <p
-                    className="rounded-md border border-success/30 bg-success-container px-3 py-1.5 font-label text-label-sm text-on-success-container"
-                    role="status"
-                  >
-                    {notice}
-                  </p>
-                )}
+                <ErrorMessage error={actionError} quiet />
 
                 <div className="mt-auto flex flex-wrap items-center gap-2.5 pt-2">
                   <button
@@ -360,9 +396,11 @@ export default function Sales({ token, initialMedicineId = '' }) {
                     type="submit"
                     disabled={saving || !medicineId || saleBlocked}
                   >
-                    <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                      check_circle
-                    </span>
+                    {saving ? <Spinner /> : (
+                      <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+                        check_circle
+                      </span>
+                    )}
                     <span>{saving ? 'Recording sale…' : 'Confirm & record sale'}</span>
                   </button>
                   <button
@@ -506,12 +544,13 @@ export default function Sales({ token, initialMedicineId = '' }) {
 
           {historyLoading && sales.length === 0 ? (
             <div className="px-4">
-              <Loading label="Loading sale history…" />
+              <SkeletonRows rows={6} label="Loading sale history…" />
             </div>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col justify-between overflow-hidden">
-              <table className="w-full table-fixed text-left">
-                <thead className="border-b border-outline-variant bg-surface-container-low">
+              <div className="min-h-0 flex-1 overflow-auto">
+              <table className="w-full min-w-[720px] table-fixed text-left">
+                <thead className="sticky top-0 z-10 border-b border-outline-variant bg-surface-container-low">
                   <tr>
                     <th scope="col" className="w-[18%] px-4 py-2 font-label text-[11px] uppercase text-on-surface-variant">
                       When
@@ -572,7 +611,7 @@ export default function Sales({ token, initialMedicineId = '' }) {
                               type="button"
                               className="button-small"
                               disabled={returningId === sale._id}
-                              onClick={() => restoreStock(sale)}
+                              onClick={() => setConfirmReturn(sale)}
                             >
                               {returningId === sale._id ? '…' : 'Restore stock'}
                             </button>
@@ -583,6 +622,7 @@ export default function Sales({ token, initialMedicineId = '' }) {
                   })}
                 </tbody>
               </table>
+              </div>
 
               {!historyLoading && sales.length === 0 && (
                 <div className="px-4">
@@ -600,6 +640,19 @@ export default function Sales({ token, initialMedicineId = '' }) {
             </div>
           )}
         </section>
+      )}
+
+      {confirmReturn && (
+        <ConfirmDialog
+          title="Return this sale?"
+          message={`Return ${confirmReturn.quantity} unit${confirmReturn.quantity === 1 ? '' : 's'} of ${confirmReturn.medicineName || 'this sale'} and put them back in stock? A sale can only be returned once.`}
+          confirmLabel="Return sale"
+          busyLabel="Returning…"
+          danger
+          busy={returningId === confirmReturn._id}
+          onConfirm={() => restoreStock(confirmReturn)}
+          onCancel={() => setConfirmReturn(null)}
+        />
       )}
     </div>
   );

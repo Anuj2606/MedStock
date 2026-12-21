@@ -14,22 +14,33 @@ export function formatIsoDate(value) {
   return String(value).slice(0, 10);
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** One display format for every date in the app: "21 Dec 2026" (date-only values, e.g. expiry). */
+export function formatDate(value) {
+  const iso = formatIsoDate(value);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return '';
+  const [year, month, day] = iso.split('-').map(Number);
+  return `${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+/** Timestamps are always shown in IST: "21 Dec 2026, 14:05". */
 export function formatIstTimestamp(value) {
   if (!value) return '';
   const date = new Date(value);
-  const datePart = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date);
-  const timePart = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Kolkata',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date);
-  return `${datePart} ${timePart}`;
+  if (Number.isNaN(date.getTime())) return '';
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(date).map(({ type, value: part }) => [type, part]),
+  );
+  return `${Number(parts.day)} ${MONTHS[Number(parts.month) - 1]} ${parts.year}, ${parts.hour}:${parts.minute}`;
 }
 
 export function formatIstShortTime(value) {
@@ -85,4 +96,14 @@ export function getSupplierChannels(medicine) {
   if (hasEmail) return 'Email';
   if (hasPhone) return 'WhatsApp';
   return 'No contact on file';
+}
+
+/** "18 days left", "expires today" or "expired 3 days ago", relative to today in IST. */
+export function expiryCountdown(expiryDate) {
+  if (!formatIsoDate(expiryDate)) return '';
+  const days = getDaysLeftInIST(expiryDate);
+  const plural = (count) => `${count} day${count === 1 ? '' : 's'}`;
+  if (days < 0) return `expired ${plural(-days)} ago`;
+  if (days === 0) return 'expires today';
+  return `${plural(days)} left`;
 }

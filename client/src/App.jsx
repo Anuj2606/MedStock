@@ -194,7 +194,7 @@ export default function App() {
             })}
           </nav>
 
-          <button className="button-secondary shrink-0" type="button" onClick={logout}>
+          <button className="button-secondary shrink-0" type="button" onClick={logout} aria-label="Sign out">
             <span className="material-symbols-outlined text-[17px] text-on-surface-variant" aria-hidden="true">
               logout
             </span>

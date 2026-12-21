@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { api } from '../api/client.js';
 import { ErrorMessage } from '../components/Feedback.jsx';
 import PasswordInput from '../components/PasswordInput.jsx';
+import Spinner from '../components/Spinner.jsx';
+import { fieldErrorsFromApi, useFormErrors } from '../utils/forms.js';
 
 const resetUrl = new URL(window.location.href);
 const resetToken = resetUrl.searchParams.get('token') || '';
@@ -18,7 +20,14 @@ if (
   );
 }
 
+function validate(values) {
+  if (!values.newPassword) return { newPassword: 'Enter a new password.' };
+  if (values.newPassword.length < 6) return { newPassword: 'Use at least 6 characters.' };
+  return {};
+}
+
 export default function ResetPassword() {
+  const { errors, setErrors, validateAll, checkField } = useFormErrors(validate);
   const [newPassword, setNewPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -27,6 +36,7 @@ export default function ResetPassword() {
 
   async function submit(event) {
     event.preventDefault();
+    if (!validateAll({ newPassword }, event.currentTarget)) return;
     setLoading(true);
     setError(null);
     try {
@@ -40,6 +50,7 @@ export default function ResetPassword() {
       if (requestError.code === 'INVALID_OR_EXPIRED_RESET_TOKEN') {
         setInvalidToken(true);
       } else {
+        setErrors(fieldErrorsFromApi(requestError));
         setError(requestError);
       }
     } finally {
@@ -77,23 +88,28 @@ export default function ResetPassword() {
             </button>
           </div>
         ) : (
-          <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
+          <form className="mt-4 flex flex-col gap-4" onSubmit={submit} noValidate>
             <p className="font-body text-body-md text-on-surface-variant">
               Choose a new password for your account.
             </p>
             <PasswordInput
               label="New password"
+              name="newPassword"
               autoComplete="new-password"
-              minLength="6"
               maxLength="72"
+              error={errors.newPassword}
+              onBlur={() => checkField('newPassword', { newPassword })}
               hint="Use at least 6 characters."
-              required
               value={newPassword}
-              onChange={(event) => setNewPassword(event.target.value)}
+              onChange={(event) => {
+                setNewPassword(event.target.value);
+                if (errors.newPassword) checkField('newPassword', { newPassword: event.target.value });
+              }}
               disabled={loading}
             />
             <ErrorMessage error={error} />
             <button className="button-primary w-full" type="submit" disabled={loading}>
+              {loading && <Spinner />}
               {loading ? 'Resetting password…' : 'Reset password'}
             </button>
           </form>

@@ -1,21 +1,20 @@
-export function ErrorMessage({ error }) {
+import { friendlyMessage } from '../utils/errors.js';
+
+export function ErrorMessage({ error, quiet = false }) {
   if (!error) return null;
 
   const details = Array.isArray(error.details) ? error.details : [];
   return (
     <div
       className="flex items-start gap-2.5 rounded-md border border-error bg-error-container px-4 py-3 text-on-error-container"
-      role="alert"
+      role={quiet ? undefined : 'alert'}
     >
       <span className="material-symbols-outlined shrink-0 text-[20px]" aria-hidden="true">
         error
       </span>
       <div className="font-body text-body-md">
         <p className="font-label text-label-lg">
-          {error.message || 'Something went wrong.'}
-          {error.code && error.code !== 'NOT_FOUND' && error.code !== 'ACCOUNT_NOT_FOUND' && (
-            <span className="ml-1.5 font-mono text-mono-sm font-medium">({error.code})</span>
-          )}
+          {friendlyMessage(error)}
         </p>
         {details.length > 0 && (
           <ul className="mt-1.5 list-inside list-disc space-y-1 text-body-md">
