@@ -1,7 +1,13 @@
 import mongoose from 'mongoose';
 import { Medicine } from '../models/Medicine.js';
 import { Sale } from '../models/Sale.js';
-import { dateOnlyToDate, getTodayInIST, isPastDateInIST } from '../utils/date.js';
+import {
+  addDaysToDateOnly,
+  dateOnlyToDate,
+  dateOnlyToIstDate,
+  getTodayInIST,
+  isPastDateInIST,
+} from '../utils/date.js';
 
 function createServiceError(statusCode, code, message) {
   const error = new Error(message);
@@ -109,8 +115,15 @@ export async function createSale(data, userId) {
   }
 }
 
-export async function listSales(userId) {
-  const sales = await Sale.find({ userId })
+export async function listSales(userId, { from, to } = {}) {
+  const filter = { userId };
+  if (from || to) {
+    filter.soldAt = {};
+    if (from) filter.soldAt.$gte = dateOnlyToIstDate(from);
+    if (to) filter.soldAt.$lt = dateOnlyToIstDate(addDaysToDateOnly(to, 1));
+  }
+
+  const sales = await Sale.find(filter)
     .sort({ soldAt: -1, _id: -1 })
     .populate({ path: 'medicineId', select: 'name batchNo', match: { userId } })
     .populate({ path: 'allocations.medicineId', select: 'batchNo', match: { userId } })
@@ -126,6 +139,43 @@ export async function listSales(userId) {
         quantity,
       })),
   }));
+}
+
+function escapeCsvField(value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return /[,"\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function formatIstTimestamp(value) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(value));
+  const values = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${values.year}-${values.month}-${values.day} ${values.hour}:${values.minute}:${values.second}`;
+}
+
+export async function exportSalesCsv(userId, dateRange) {
+  const sales = await listSales(userId, dateRange);
+  const rows = [
+    ['saleId', 'soldAt (IST)', 'medicineName', 'batchNumbers', 'quantity', 'status', 'soldBy'],
+    ...sales.map((sale) => [
+      sale._id,
+      formatIstTimestamp(sale.soldAt),
+      sale.medicineName ?? sale.medicineId?.name,
+      sale.batchDetails?.map(({ batchNo }) => batchNo).join(', '),
+      sale.quantity,
+      sale.status,
+      sale.soldBy,
+    ]),
+  ];
+  return rows.map((row) => row.map(escapeCsvField).join(',')).join('\r\n') + '\r\n';
 }
 
 export async function returnSale(id, userId) {

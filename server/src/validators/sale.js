@@ -15,3 +15,11 @@ export const createSaleSchema = z.object({
 export const saleIdParamsSchema = z.object({
   id: saleIdSchema,
 }).strict();
+
+export const salesExportQuerySchema = z.object({
+  from: z.iso.date().optional(),
+  to: z.iso.date().optional(),
+}).strict().refine(
+  ({ from, to }) => !from || !to || from <= to,
+  { message: 'The from date must be on or before the to date' },
+);

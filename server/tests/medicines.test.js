@@ -76,6 +76,19 @@ describe('Medicine API', () => {
     expect(response.body.error.code).toBe('VALIDATION_ERROR');
   });
 
+  it('rejects negative medicine prices', async () => {
+    const response = await withAuth(request(app).post('/api/medicines'), token).send({
+      name: 'Invalid price',
+      batchNo: 'PRICE-1',
+      quantity: 5,
+      price: -0.01,
+      expiryDate: expiry(40),
+    });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('rejects duplicate name and batch pairs', async () => {
     const payload = {
       name: 'Unique medicine',

@@ -6,6 +6,6 @@ export async function getSupplierOrderDetails(request, response) {
 }
 
 export async function postSupplierOrderDispatch(request, response) {
-  await dispatchSupplierOrder(request.validated.body.token);
-  response.status(200).json({ message: 'Order marked as dispatched.' });
+  const result = await dispatchSupplierOrder(request.validated.body.token);
+  response.status(200).json(result);
 }

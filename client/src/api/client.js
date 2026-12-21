@@ -40,3 +40,26 @@ export async function api(path, { token, body, ...options } = {}) {
   }
   return payload;
 }
+
+export async function apiBlob(path, { token, ...options } = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('Accept', 'text/csv');
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  const response = await fetch(`${apiBaseUrl}${path}`, { ...options, headers });
+  if (!response.ok) {
+    const payload = await response.json();
+    const code = payload.error?.code;
+    const message = response.status === 404 && code === 'NOT_FOUND'
+      ? 'This item is unavailable or you do not have access to it.'
+      : payload.error?.message || 'The request could not be completed';
+    throw new ApiError(message, {
+      status: response.status,
+      code,
+      details: payload.error?.details,
+    });
+  }
+  return response.blob();
+}

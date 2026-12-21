@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { createHash } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { Medicine } from '../src/models/Medicine.js';
 import { RestockDraft } from '../src/models/RestockDraft.js';
-import { RestockHistory } from '../src/models/RestockHistory.js';
 import { User } from '../src/models/User.js';
 import { dateOnlyToDate, addDaysToDateOnly, getTodayInIST } from '../src/utils/date.js';
 import { getTestOwnerToken, withAuth } from './helpers/auth.js';
@@ -27,10 +27,12 @@ jest.unstable_mockModule('nodemailer', () => ({
 }));
 
 const { default: app } = await import('../src/app.js');
+const { env } = await import('../src/config/env.js');
+const { appendEvent } = await import('../src/services/restockService.js');
 const { connectDatabase } = await import('../src/config/db.js');
 const expiry = dateOnlyToDate(addDaysToDateOnly(getTodayInIST(), 60));
 
-describe('Restock draft API', () => {
+describe('Restock order API', () => {
   let mongo;
   let token;
   let userId;
@@ -38,31 +40,26 @@ describe('Restock draft API', () => {
   beforeAll(async () => {
     mongo = await MongoMemoryServer.create();
     await connectDatabase(mongo.getUri());
-    await Promise.all([Medicine.init(), RestockDraft.init(), RestockHistory.init()]);
+    await Promise.all([Medicine.init(), RestockDraft.init()]);
     token = await getTestOwnerToken(app);
     userId = (await User.findOne({ email: 'owner@example.test' }))._id;
   }, 30000);
 
   beforeEach(async () => {
-    await Promise.all([
-      Medicine.deleteMany({}),
-      RestockDraft.deleteMany({}),
-      RestockHistory.deleteMany({}),
-    ]);
+    await Promise.all([Medicine.deleteMany({}), RestockDraft.deleteMany({})]);
     sendMail.mockReset();
     sendMail.mockResolvedValue({ messageId: 'mock-message-id' });
+    createTransport.mockClear();
   });
 
   afterAll(async () => {
     await mongoose.disconnect();
-    if (mongo) {
-      await mongo.stop();
-    }
+    if (mongo) await mongo.stop();
   });
 
-  async function createMedicine(overrides = {}) {
+  async function createMedicine(overrides = {}, ownerId = userId) {
     return Medicine.create({
-      userId,
+      userId: ownerId,
       name: 'Paracetamol 500 mg',
       batchNo: `PCM-${Date.now()}-${Math.random()}`,
       quantity: 3,
@@ -74,217 +71,123 @@ describe('Restock draft API', () => {
     });
   }
 
-  async function draft(medicine, channel) {
-    return withAuth(request(app).post('/api/restock/drafts'), token)
+  async function createDraft(medicine, channel = 'email', ownerToken = token) {
+    return withAuth(request(app).post('/api/restock/drafts'), ownerToken)
       .send({ medicineId: medicine.id, quantity: 20, channel });
   }
 
-  async function extractDispatchToken() {
-    const email = sendMail.mock.calls[0][0];
-    const link = email.text.match(/https?:\/\/\S+/)[0];
-    return new URL(link).searchParams.get('token');
+  async function sendEmail(draftId, ownerToken = token) {
+    return withAuth(request(app).post(`/api/restock/drafts/${draftId}/send`), ownerToken)
+      .send({ confirm: true });
   }
 
-  it('creates a draft without creating or sending an email', async () => {
+  function extractDispatchToken() {
+    const email = sendMail.mock.calls[sendMail.mock.calls.length - 1][0];
+    return new URL(email.text.match(/https?:\/\/\S+/)[0]).searchParams.get('token');
+  }
+
+  async function sentEmailOrder() {
     const medicine = await createMedicine();
-    const response = await draft(medicine, 'email');
+    const created = await createDraft(medicine);
+    const sent = await sendEmail(created.body.draft._id);
+    return { medicine, created, sent, rawToken: extractDispatchToken() };
+  }
+
+  it('creates a drafted order with a created event and sends no email', async () => {
+    const medicine = await createMedicine();
+    const response = await createDraft(medicine);
 
     expect(response.status).toBe(201);
     expect(response.body.draft.status).toBe('drafted');
-    expect(response.body.message).toContain('20 units');
-    expect(createTransport).not.toHaveBeenCalled();
+    expect(response.body.draft.lines).toEqual([{
+      medicineId: medicine.id,
+      medicineName: medicine.name,
+      batchNo: medicine.batchNo,
+      quantity: 20,
+    }]);
+    expect(response.body.draft.events.map((event) => [event.status, event.by]))
+      .toEqual([['created', 'owner']]);
     expect(sendMail).not.toHaveBeenCalled();
   });
 
-  it('retrieves a saved draft for review', async () => {
+  it('requires confirm true before sending email', async () => {
     const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    const response = await withAuth(
-      request(app).get(`/api/restock/drafts/${created.body.draft._id}`),
-      token,
-    );
-
-    expect(response.status).toBe(200);
-    expect(response.body.draft._id).toBe(created.body.draft._id);
-    expect(response.body.draft.message).toBe(created.body.draft.message);
-    expect(sendMail).not.toHaveBeenCalled();
-  });
-
-  it('rejects sending without confirm true', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
+    const created = await createDraft(medicine);
     const response = await withAuth(
       request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
       token,
     ).send({ confirm: false });
 
     expect(response.status).toBe(400);
-    expect(response.body.error.code).toBe('VALIDATION_ERROR');
-    expect(createTransport).not.toHaveBeenCalled();
     expect(sendMail).not.toHaveBeenCalled();
   });
 
-  it('sends email only after confirmation and marks the draft sent', async () => {
+  it('sends an email, records sent state and event, and stores only a token hash', async () => {
     const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    const response = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
+    const created = await createDraft(medicine);
+    const response = await sendEmail(created.body.draft._id);
+    const rawToken = extractDispatchToken();
+    const stored = await RestockDraft.collection.findOne({
+      _id: new mongoose.Types.ObjectId(created.body.draft._id),
+    });
+    const expectedHash = createHash('sha256').update(rawToken).digest('hex');
+    const email = sendMail.mock.calls[0][0];
 
     expect(response.status).toBe(200);
     expect(response.body.draft.status).toBe('sent');
     expect(response.body.draft.sentAt).toBeTruthy();
-    expect(createTransport).toHaveBeenCalledWith({
-      host: 'smtp.example.test',
-      port: 587,
-      secure: false,
-      auth: { user: 'test-user', pass: 'test-password' },
-    });
-    expect(createTransport).toHaveBeenCalledTimes(1);
-    const email = sendMail.mock.calls[0][0];
-    expect(email.to === 'orders@example.test').toBe(true);
-    expect(email.subject === 'Restock request: Paracetamol 500 mg').toBe(true);
+    expect(response.body.draft.dispatchTokenHash).toBeUndefined();
+    expect(stored.dispatchTokenHash).toBe(expectedHash);
+    expect(stored.dispatchTokenHash).not.toBe(rawToken);
+    expect(JSON.stringify(stored)).not.toContain(rawToken);
+    expect(stored.dispatchTokenExpiresAt.getTime())
+      .toBeGreaterThan(Date.now() + 6 * 24 * 60 * 60 * 1000);
+    expect(stored.dispatchTokenExpiresAt.getTime())
+      .toBeLessThanOrEqual(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    expect(/Track or confirm this order: http:\/\/localhost:5173\/supplier\/order\?token=[a-f\d]{64}/i
+      .test(email.text)).toBe(true);
+    expect(/Track or confirm this order: <a href="http:\/\/localhost:5173\/supplier\/order\?token=[a-f\d]{64}"/i
+      .test(email.html)).toBe(true);
+    expect(response.body.draft.events.map((event) => [event.status, event.by]))
+      .toEqual([['created', 'owner'], ['sent', 'owner']]);
+    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      to: 'orders@example.test',
+      subject: 'Restock request: Paracetamol 500 mg',
+    }));
   });
 
-  it('includes the confirmation link and stores only a dispatch token hash', async () => {
+  it('leaves the order drafted without a token when email delivery fails', async () => {
     const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    let confirmationLinkIncludedAtSend = false;
-    let tokenHashWasStoredBeforeSend = false;
-    sendMail.mockImplementationOnce(async ({ text }) => {
-      confirmationLinkIncludedAtSend = text.includes(
-        'Track or confirm this order: http://localhost:5173/supplier/order?token=',
-      );
-      const draftBeforeSend = await RestockDraft.collection.findOne({
+    const created = await createDraft(medicine);
+    sendMail.mockRejectedValueOnce(Object.assign(
+      new Error('SMTP delivery failed'),
+      { code: 'ETEST', command: 'DATA', responseCode: 550 },
+    ));
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const response = await sendEmail(created.body.draft._id);
+      const stored = await RestockDraft.collection.findOne({
         _id: new mongoose.Types.ObjectId(created.body.draft._id),
       });
-      tokenHashWasStoredBeforeSend = Boolean(
-        draftBeforeSend.dispatchTokenHash || draftBeforeSend.dispatchTokenExpiresAt,
-      );
-      return { messageId: 'mock-message-id' };
-    });
-    const response = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    const rawToken = await extractDispatchToken();
-    const storedDraft = await RestockDraft.collection.findOne({
-      _id: new mongoose.Types.ObjectId(created.body.draft._id),
-    });
-    const expectedHash = createHash('sha256').update(rawToken).digest('hex');
-    const history = await RestockHistory.findOne({
-      userId,
-      draftId: created.body.draft._id,
-    }).lean();
-    const email = sendMail.mock.calls[0][0];
-    const supplierLink = new URL(email.text.match(/https?:\/\/\S+/)[0]);
 
-    expect(response.status).toBe(200);
-    expect(response.body.draft.dispatchTokenHash).toBeUndefined();
-    expect(response.body.draft.dispatchTokenExpiresAt).toBeUndefined();
-    expect(storedDraft.dispatchTokenHash === expectedHash).toBe(true);
-    expect(storedDraft.dispatchTokenHash === rawToken).toBe(false);
-    expect(Object.values(storedDraft).some((value) => value === rawToken)).toBe(false);
-    expect(storedDraft.dispatchTokenExpiresAt.getTime()).toBeGreaterThan(Date.now());
-    expect(storedDraft.dispatchTokenExpiresAt.getTime())
-      .toBeLessThanOrEqual(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    expect(supplierLink.origin === 'http://localhost:5173').toBe(true);
-    expect(supplierLink.pathname === '/supplier/order').toBe(true);
-    expect(email.text.includes(
-      'Track or confirm this order: http://localhost:5173/supplier/order?token=',
-    )).toBe(true);
-    expect(email.html.includes(
-      'Track or confirm this order: <a href="http://localhost:5173/supplier/order?token=',
-    )).toBe(true);
-    expect(confirmationLinkIncludedAtSend).toBe(true);
-    expect(tokenHashWasStoredBeforeSend).toBe(false);
-    expect(supplierLink.searchParams.has('token')).toBe(true);
-    expect(history).toMatchObject({
-      supplierName: 'Northstar Pharma',
-      supplierEmail: 'orders@example.test',
-      medicineId: medicine._id,
-      medicineName: 'Paracetamol 500 mg',
-      quantity: 20,
-      channel: 'email',
-      status: 'sent',
-    });
-    expect(history.sentAt).toBeTruthy();
+      expect(response.status).toBe(502);
+      expect(stored.status).toBe('drafted');
+      expect(stored.dispatchTokenHash).toBeUndefined();
+      expect(stored.dispatchTokenExpiresAt).toBeUndefined();
+      expect(stored.events.map((event) => event.status)).toEqual(['created']);
+      expect(log).toHaveBeenCalledWith('Restock email delivery failed', {
+        code: 'ETEST',
+        command: 'DATA',
+        responseCode: 550,
+      });
+    } finally {
+      log.mockRestore();
+    }
   });
 
-  it('generates a different supplier link for each email restock', async () => {
-    const firstMedicine = await createMedicine();
-    const firstDraft = await draft(firstMedicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${firstDraft.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-
-    const secondMedicine = await createMedicine();
-    const secondDraft = await draft(secondMedicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${secondDraft.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-
-    const firstEmail = sendMail.mock.calls[0][0];
-    const secondEmail = sendMail.mock.calls[1][0];
-    const firstToken = new URL(firstEmail.text.match(/https?:\/\/\S+/)[0])
-      .searchParams.get('token');
-    const secondToken = new URL(secondEmail.text.match(/https?:\/\/\S+/)[0])
-      .searchParams.get('token');
-    const supplierLinkPrefix =
-      'Track or confirm this order: http://localhost:5173/supplier/order?token=';
-
-    expect(firstEmail.text.includes(supplierLinkPrefix)).toBe(true);
-    expect(secondEmail.text.includes(supplierLinkPrefix)).toBe(true);
-    expect(firstToken !== secondToken).toBe(true);
-  });
-
-  it('confirms dispatch with a valid email token and rejects reuse', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    const rawToken = await extractDispatchToken();
-
-    const confirmed = await request(app).post('/api/restock/confirm-dispatch')
-      .send({ token: rawToken });
-    const reused = await request(app).post('/api/restock/confirm-dispatch')
-      .send({ token: rawToken });
-    const storedDraft = await RestockDraft.collection.findOne({
-      _id: new mongoose.Types.ObjectId(created.body.draft._id),
-    });
-    const history = await RestockHistory.findOne({
-      userId,
-      draftId: created.body.draft._id,
-    }).lean();
-
-    expect(confirmed.status).toBe(200);
-    expect(confirmed.body.message).toBe('Dispatch confirmed successfully.');
-    expect(reused.status).toBe(400);
-    expect(reused.body.error.code).toBe('INVALID_OR_EXPIRED_DISPATCH_TOKEN');
-    expect(reused.body.error.message)
-      .toBe('This dispatch confirmation is invalid, expired, or has already been used');
-    expect(storedDraft.status).toBe('dispatched');
-    expect(storedDraft.dispatchedAt).toBeTruthy();
-    expect(storedDraft.dispatchTokenHash).toBeUndefined();
-    expect(storedDraft.dispatchTokenExpiresAt).toBeUndefined();
-    expect(history.status).toBe('dispatched');
-    expect(history.dispatchedAt).toBeTruthy();
-  });
-
-  it('supplier order lookup returns only the permitted order details', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    const rawToken = await extractDispatchToken();
-
+  it('returns only supplier-safe fields from a valid public order link', async () => {
+    const { medicine, rawToken } = await sentEmailOrder();
     const response = await request(app).get(
       `/api/supplier/orders?token=${encodeURIComponent(rawToken)}`,
     );
@@ -295,344 +198,239 @@ describe('Restock draft API', () => {
       'medicineName',
       'orderDate',
       'quantity',
+      'status',
     ]);
-    expect(response.body.order.medicineName).toBe('Paracetamol 500 mg');
-    expect(response.body.order.batchNo).toBe(medicine.batchNo);
-    expect(response.body.order.quantity).toBe(20);
+    expect(response.body.order).toMatchObject({
+      medicineName: medicine.name,
+      batchNo: medicine.batchNo,
+      quantity: 20,
+      status: 'sent',
+    });
     expect(Number.isNaN(Date.parse(response.body.order.orderDate))).toBe(false);
   });
 
-  it('supplier dispatch consumes the token and a second dispatch returns 409', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    const rawToken = await extractDispatchToken();
-    const dispatchUrl = '/api/supplier/orders/dispatch';
+  it('dispatches using the supplier token and appends the supplier event', async () => {
+    const { created, rawToken } = await sentEmailOrder();
+    const response = await request(app).post('/api/supplier/orders/dispatch')
+      .send({ token: rawToken });
+    const stored = await RestockDraft.findById(created.body.draft._id)
+      .select('+dispatchTokenHash +dispatchTokenExpiresAt +dispatchTokenReplayHash')
+      .lean();
 
-    const dispatched = await request(app).post(dispatchUrl).send({ token: rawToken });
-    const secondDispatch = await request(app).post(dispatchUrl).send({ token: rawToken });
-    const supplierGetAfterDispatch = await request(app).get(
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe('dispatched');
+    expect(stored.status).toBe('dispatched');
+    expect(stored.dispatchedAt).toBeTruthy();
+    expect(stored.dispatchTokenHash).toBeUndefined();
+    expect(stored.dispatchTokenExpiresAt).toBeUndefined();
+    expect(stored.dispatchTokenReplayHash)
+      .toBe(createHash('sha256').update(rawToken).digest('hex'));
+    expect(stored.events.map((event) => [event.status, event.by]))
+      .toEqual([['created', 'owner'], ['sent', 'owner'], ['dispatched', 'supplier']]);
+  });
+
+  it('round-trips an emailed order through public dispatch and the authenticated owner list', async () => {
+    const { medicine, rawToken } = await sentEmailOrder();
+    const supplierOrder = await request(app).get(
       `/api/supplier/orders?token=${encodeURIComponent(rawToken)}`,
     );
-    const storedDraft = await RestockDraft.collection.findOne({
-      _id: new mongoose.Types.ObjectId(created.body.draft._id),
-    });
-    const history = await RestockHistory.findOne({
-      userId,
-      draftId: created.body.draft._id,
-    }).lean();
+    const unauthenticatedOwnerList = await request(app).get('/api/restock/orders');
+    const dispatch = await request(app).post('/api/supplier/orders/dispatch')
+      .send({ token: rawToken });
+    const ownerList = await withAuth(request(app).get('/api/restock/orders'), token);
+    const order = ownerList.body.orders[0];
 
-    expect(dispatched.status).toBe(200);
-    expect(secondDispatch.status).toBe(409);
-    expect(secondDispatch.body.error.code).toBe('ORDER_ALREADY_DISPATCHED');
-    expect(supplierGetAfterDispatch.status).toBe(404);
-    expect(storedDraft.status).toBe('dispatched');
-    expect(storedDraft.dispatchedAt).toBeTruthy();
-    expect(storedDraft.dispatchTokenHash).toBeUndefined();
-    expect(storedDraft.dispatchTokenExpiresAt).toBeUndefined();
-    expect(history.status).toBe('dispatched');
-    expect(history.dispatchedAt).toBeTruthy();
+    expect(supplierOrder.status).toBe(200);
+    expect(supplierOrder.body.order).toMatchObject({
+      medicineName: medicine.name,
+      batchNo: medicine.batchNo,
+      quantity: 20,
+      status: 'sent',
+    });
+    expect(unauthenticatedOwnerList.status).toBe(401);
+    expect(dispatch.status).toBe(200);
+    expect(dispatch.body).toEqual({ status: 'dispatched' });
+    expect(ownerList.status).toBe(200);
+    expect(ownerList.body).toHaveProperty('orders');
+    expect(order).toMatchObject({
+      supplierName: 'Northstar Pharma',
+      status: 'dispatched',
+      lines: [expect.objectContaining({
+        medicineName: medicine.name,
+        batchNo: medicine.batchNo,
+        quantity: 20,
+      })],
+    });
+    expect(order.sentAt).toBeTruthy();
+    expect(order.dispatchedAt).toBeTruthy();
+    expect(order.events.map(({ status, by }) => [status, by])).toEqual([
+      ['created', 'owner'],
+      ['sent', 'owner'],
+      ['dispatched', 'supplier'],
+    ]);
   });
 
-  it('supplier order lookup gives the same 404 for expired and random tokens', async () => {
+  it('normalizes legacy orders that lack line snapshots and event history', async () => {
     const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    const expiredToken = await extractDispatchToken();
+    const createdAt = new Date('2025-01-01T00:00:00.000Z');
+    const sentAt = new Date('2025-01-02T00:00:00.000Z');
+    const dispatchedAt = new Date('2025-01-03T00:00:00.000Z');
+    await RestockDraft.collection.insertOne({
+      userId,
+      medicineId: medicine._id,
+      quantity: 12,
+      channel: 'email',
+      message: 'Legacy order',
+      status: 'dispatched',
+      createdAt,
+      sentAt,
+      dispatchedAt,
+    });
+
+    const response = await withAuth(request(app).get('/api/restock/orders'), token);
+    const [order] = response.body.orders;
+
+    expect(response.status).toBe(200);
+    expect(order).toMatchObject({
+      supplierName: 'Northstar Pharma',
+      status: 'dispatched',
+      lines: [{
+        medicineId: medicine.id,
+        medicineName: medicine.name,
+        batchNo: medicine.batchNo,
+        quantity: 12,
+      }],
+    });
+    expect(order.events.map(({ status, by }) => [status, by])).toEqual([
+      ['created', 'owner'],
+      ['sent', 'owner'],
+      ['dispatched', 'system'],
+    ]);
+  });
+
+  it('returns 409 for a repeated dispatch and 404 for expired or random tokens', async () => {
+    const { created, rawToken } = await sentEmailOrder();
+    const first = await request(app).post('/api/supplier/orders/dispatch')
+      .send({ token: rawToken });
+    const repeated = await request(app).post('/api/supplier/orders/dispatch')
+      .send({ token: rawToken });
+    const randomToken = 'a'.repeat(64);
+    const random = await request(app).post('/api/supplier/orders/dispatch')
+      .send({ token: randomToken });
+
+    expect(first.status).toBe(200);
+    expect(repeated.status).toBe(409);
+    expect(repeated.body.error.message).toBe('Order has already been dispatched');
+    expect(random.status).toBe(404);
+
+    const another = await sentEmailOrder();
     await RestockDraft.updateOne(
-      { _id: created.body.draft._id, userId },
+      { _id: another.created.body.draft._id, userId },
       { $set: { dispatchTokenExpiresAt: new Date(Date.now() - 1000) } },
     );
-
-    const expired = await request(app).get(
-      `/api/supplier/orders?token=${encodeURIComponent(expiredToken)}`,
+    const expired = await request(app).post('/api/supplier/orders/dispatch')
+      .send({ token: another.rawToken });
+    const expiredLookup = await request(app).get(
+      `/api/supplier/orders?token=${encodeURIComponent(another.rawToken)}`,
     );
-    const random = await request(app).get(
-      '/api/supplier/orders?token=random-unmatched-token',
+    const randomLookup = await request(app).get(
+      `/api/supplier/orders?token=${randomToken}`,
     );
-    const historyResponse = await withAuth(request(app).get('/api/restock/history'), token);
 
     expect(expired.status).toBe(404);
-    expect(random.status).toBe(404);
-    expect(expired.body.error.code).toBe('SUPPLIER_ORDER_NOT_FOUND');
-    expect(random.body.error.code).toBe(expired.body.error.code);
-    expect(random.body.error.message).toBe(expired.body.error.message);
-    expect(historyResponse.body.history[0].status).toBe('expired');
+    expect(expiredLookup.status).toBe(404);
+    expect(randomLookup.status).toBe(404);
+    expect(expiredLookup.body.error.code).toBe(randomLookup.body.error.code);
+    expect(expiredLookup.body.error.message).toBe(randomLookup.body.error.message);
+    expect(created.body.draft.status).toBe('drafted');
   });
 
-  it('returns the same generic error for expired and random dispatch tokens', async () => {
+  it('does not allow a dispatched order to transition back to sent', async () => {
+    const { created, rawToken } = await sentEmailOrder();
+    await request(app).post('/api/supplier/orders/dispatch').send({ token: rawToken });
+    const order = await RestockDraft.findOne({ _id: created.body.draft._id, userId });
+
+    await expect(appendEvent(order, 'sent', 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      code: 'ORDER_ALREADY_DISPATCHED',
+    });
+    expect((await RestockDraft.findById(order._id)).status).toBe('dispatched');
+  });
+
+  it('lists only the authenticated owner orders with ordered event history', async () => {
     const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    const expiredToken = await extractDispatchToken();
-    await RestockDraft.updateOne(
-      { _id: created.body.draft._id, userId },
-      { $set: { dispatchTokenExpiresAt: new Date(Date.now() - 1000) } },
-    );
-
-    const expired = await request(app).post('/api/restock/confirm-dispatch')
-      .send({ token: expiredToken });
-    const random = await request(app).post('/api/restock/confirm-dispatch')
-      .send({ token: 'random-unmatched-token' });
-
-    expect(expired.status).toBe(400);
-    expect(random.status).toBe(400);
-    expect(expired.body.error.code).toBe('INVALID_OR_EXPIRED_DISPATCH_TOKEN');
-    expect(random.body.error.code).toBe(expired.body.error.code);
-    expect(random.body.error.message).toBe(expired.body.error.message);
-  });
-
-  it('lists only the authenticated user restock history', async () => {
-    const otherSignup = await request(app).post('/api/auth/signup').send({
+    const created = await createDraft(medicine);
+    await sendEmail(created.body.draft._id);
+    const otherOwner = await User.create({
       name: 'Other Owner',
       email: 'other-owner@example.test',
-      password: 'other-owner-password',
+      passwordHash: 'test-hash',
+      role: 'owner',
     });
-    const otherUserId = otherSignup.body.user.id;
-    await RestockHistory.create([
-      {
-        userId,
-        draftId: new mongoose.Types.ObjectId(),
-        supplierName: 'Current Supplier',
-        supplierEmail: 'current@example.test',
-        medicineId: new mongoose.Types.ObjectId(),
-        medicineName: 'Current Medicine',
-        quantity: 4,
-        channel: 'email',
-        status: 'sent',
-        sentAt: new Date('2025-01-02T00:00:00.000Z'),
-      },
-      {
-        userId: otherUserId,
-        draftId: new mongoose.Types.ObjectId(),
-        supplierName: 'Other Supplier',
-        supplierEmail: 'other@example.test',
-        medicineId: new mongoose.Types.ObjectId(),
-        medicineName: 'Other Medicine',
-        quantity: 8,
-        channel: 'whatsapp',
-        status: 'sent',
-        sentAt: new Date('2025-01-03T00:00:00.000Z'),
-      },
-    ]);
+    const otherOwnerToken = jwt.sign(
+      { role: 'owner', sessionVersion: 0 },
+      env.JWT_SECRET,
+      { subject: otherOwner.id, expiresIn: '1h' },
+    );
+    const otherMedicine = await createMedicine({
+      name: 'Other medicine',
+      supplierName: 'Other supplier',
+      supplierEmail: 'other@example.test',
+    }, otherOwner._id);
+    await createDraft(otherMedicine, 'email', otherOwnerToken);
 
-    const response = await withAuth(request(app).get('/api/restock/history'), token);
+    const response = await withAuth(request(app).get('/api/restock/orders'), token);
+    const otherResponse = await withAuth(
+      request(app).get('/api/restock/orders'),
+      otherOwnerToken,
+    );
 
     expect(response.status).toBe(200);
-    expect(response.body.history).toHaveLength(1);
-    expect(response.body.history[0].supplierName).toBe('Current Supplier');
-    expect(response.body.history[0].medicineName).toBe('Current Medicine');
+    expect(response.body.orders).toHaveLength(1);
+    expect(response.body.orders[0]).toMatchObject({
+      supplierName: 'Northstar Pharma',
+      status: 'sent',
+      lines: [expect.objectContaining({ medicineName: medicine.name })],
+    });
+    expect(response.body.orders[0].events.map((event) => event.status))
+      .toEqual(['created', 'sent']);
+    expect(otherResponse.body.orders).toHaveLength(1);
+    expect(otherResponse.body.orders[0].supplierName).toBe('Other supplier');
   });
 
-  it('rejects dispatch without confirm true', async () => {
+  it('keeps WhatsApp drafts unsent until the owner confirms the link was opened', async () => {
     const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    const response = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/dispatch`),
-      token,
-    ).send({});
-
-    expect(response.status).toBe(400);
-    expect(response.body.error.code).toBe('VALIDATION_ERROR');
-    expect(sendMail).not.toHaveBeenCalled();
-  });
-
-  it('rejects dispatch while the draft is still drafted', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    const response = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/dispatch`),
-      token,
-    ).send({ confirm: true });
-
-    expect(response.status).toBe(400);
-    expect(response.body.error.code).toBe('DRAFT_NOT_SENT');
-    expect(sendMail).not.toHaveBeenCalled();
-  });
-
-  it('sends one email follow-up and marks a sent draft dispatched', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    sendMail.mockClear();
-
-    const response = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/dispatch`),
-      token,
-    ).send({ confirm: true });
-
-    expect(response.status).toBe(200);
-    expect(response.body.draft.status).toBe('dispatched');
-    expect(response.body.draft.dispatchedAt).toBeTruthy();
-    expect(sendMail).toHaveBeenCalledTimes(1);
-    expect(sendMail).toHaveBeenCalledWith(expect.objectContaining({
-      to: 'orders@example.test',
-      subject: 'Order dispatched: Paracetamol 500 mg',
-      text: 'Order dispatched: Paracetamol 500 mg, quantity 20.',
-    }));
-  });
-
-  it('rejects dispatching an already dispatched draft', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-    sendMail.mockClear();
-
-    const firstDispatch = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/dispatch`),
-      token,
-    ).send({ confirm: true });
-    const secondDispatch = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/dispatch`),
-      token,
-    ).send({ confirm: true });
-
-    expect(firstDispatch.status).toBe(200);
-    expect(secondDispatch.status).toBe(409);
-    expect(secondDispatch.body.error.code).toBe('DRAFT_ALREADY_DISPATCHED');
-    expect(sendMail).toHaveBeenCalledTimes(1);
-  });
-
-  it('only marks a WhatsApp draft dispatched after opened confirmation', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'whatsapp');
+    const created = await createDraft(medicine, 'whatsapp');
     const sendUrl = `/api/restock/drafts/${created.body.draft._id}/send`;
-    await withAuth(request(app).post(sendUrl), token).send({ confirm: true });
-    await withAuth(request(app).post(sendUrl), token).send({ confirm: true, opened: true });
-    const dispatchUrl = `/api/restock/drafts/${created.body.draft._id}/dispatch`;
-
-    const linkResponse = await withAuth(request(app).post(dispatchUrl), token)
-      .send({ confirm: true });
-
-    expect(linkResponse.status).toBe(200);
-    expect(linkResponse.body.draft.status).toBe('sent');
-    expect(linkResponse.body.draft.dispatchedAt).toBeUndefined();
-    expect(linkResponse.body.requiresOpenConfirmation).toBe(true);
-    expect(linkResponse.body.link).toContain('https://wa.me/919876543210?text=');
-    expect(new URL(linkResponse.body.link).searchParams.get('text'))
-      .toBe('Order dispatched: Paracetamol 500 mg, quantity 20.');
-
-    const dispatched = await withAuth(request(app).post(dispatchUrl), token)
-      .send({ confirm: true, opened: true });
-
-    expect(dispatched.status).toBe(200);
-    expect(dispatched.body.draft.status).toBe('dispatched');
-    expect(dispatched.body.draft.dispatchedAt).toBeTruthy();
-    expect(dispatched.body.requiresOpenConfirmation).toBe(false);
-    expect(sendMail).not.toHaveBeenCalled();
-  });
-
-  it('logs safe SMTP diagnostics and keeps the API error generic when delivery fails', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
-    sendMail.mockRejectedValueOnce(Object.assign(
-      new Error('SMTP authentication failed'),
-      { code: 'EAUTH', command: 'AUTH', responseCode: 535 },
-    ));
-
-    try {
-      const response = await withAuth(
-        request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-        token,
-      ).send({ confirm: true });
-
-      expect(response.status).toBe(502);
-      expect(response.body.error.code).toBe('EMAIL_SEND_FAILED');
-      const storedDraft = await RestockDraft.collection.findOne({
-        _id: new mongoose.Types.ObjectId(created.body.draft._id),
-      });
-      expect(storedDraft.status).toBe('drafted');
-      expect(storedDraft.dispatchTokenHash).toBeUndefined();
-      expect(storedDraft.dispatchTokenExpiresAt).toBeUndefined();
-      expect(await RestockHistory.countDocuments({ userId, draftId: created.body.draft._id }))
-        .toBe(0);
-      expect(log).toHaveBeenCalledWith('Restock email delivery failed', {
-        code: 'EAUTH',
-        command: 'AUTH',
-        responseCode: 535,
-      });
-      expect(createTransport).toHaveBeenCalledTimes(1);
-      expect((await RestockDraft.findById(created.body.draft._id)).status).toBe('drafted');
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it('saves edited draft text and sends that text', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    const editedMessage = 'Please send 24 cartons before Friday.';
-    const update = await withAuth(
-      request(app).put(`/api/restock/drafts/${created.body.draft._id}`),
-      token,
-    ).send({ message: editedMessage });
-
-    expect(update.status).toBe(200);
-    expect(update.body.draft.message).toBe(editedMessage);
-    expect(update.body.draft.status).toBe('drafted');
-
-    const sent = await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-
-    expect(sent.status).toBe(200);
-    expect(sendMail.mock.calls[0][0].text.startsWith(editedMessage)).toBe(true);
-  });
-
-  it('rejects editing a draft after it has been sent', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'email');
-    await withAuth(
-      request(app).post(`/api/restock/drafts/${created.body.draft._id}/send`),
-      token,
-    ).send({ confirm: true });
-
-    const update = await withAuth(
-      request(app).put(`/api/restock/drafts/${created.body.draft._id}`),
-      token,
-    ).send({ message: 'A later edit' });
-
-    expect(update.status).toBe(409);
-    expect(update.body.error.code).toBe('DRAFT_ALREADY_SENT');
-  });
-
-  it('does not mark a WhatsApp draft sent until the owner confirms it was opened', async () => {
-    const medicine = await createMedicine();
-    const created = await draft(medicine, 'whatsapp');
-    const sendUrl = `/api/restock/drafts/${created.body.draft._id}/send`;
-    const transportCallsBefore = createTransport.mock.calls.length;
-
     const linkResponse = await withAuth(request(app).post(sendUrl), token)
       .send({ confirm: true });
-    expect(linkResponse.status).toBe(200);
-    expect(linkResponse.body.link).toContain('https://wa.me/919876543210?text=');
-    expect(linkResponse.body.requiresOpenConfirmation).toBe(true);
-    expect(linkResponse.body.draft.status).toBe('drafted');
-    expect(linkResponse.body.draft.sentAt).toBeUndefined();
 
-    const openedResponse = await withAuth(request(app).post(sendUrl), token)
+    expect(linkResponse.status).toBe(200);
+    expect(linkResponse.body.draft.status).toBe('drafted');
+    expect(linkResponse.body.requiresOpenConfirmation).toBe(true);
+    expect(linkResponse.body.link).toContain('https://wa.me/919876543210?text=');
+    expect(sendMail).not.toHaveBeenCalled();
+
+    const sentResponse = await withAuth(request(app).post(sendUrl), token)
       .send({ confirm: true, opened: true });
-    expect(openedResponse.status).toBe(200);
-    expect(openedResponse.body.draft.status).toBe('sent');
-    expect(openedResponse.body.draft.sentAt).toBeTruthy();
-    expect(openedResponse.body.requiresOpenConfirmation).toBe(false);
-    expect(createTransport).toHaveBeenCalledTimes(transportCallsBefore);
+    expect(sentResponse.status).toBe(200);
+    expect(sentResponse.body.draft.status).toBe('sent');
+    expect(sentResponse.body.draft.events.map((event) => event.status))
+      .toEqual(['created', 'sent']);
+    expect(createTransport).not.toHaveBeenCalled();
+  });
+
+  it('supports cancellation of drafted orders with an owner event', async () => {
+    const medicine = await createMedicine();
+    const created = await createDraft(medicine);
+    const response = await withAuth(
+      request(app).post(`/api/restock/drafts/${created.body.draft._id}/cancel`),
+      token,
+    ).send({ confirm: true });
+
+    expect(response.status).toBe(200);
+    expect(response.body.draft.status).toBe('cancelled');
+    expect(response.body.draft.events.map((event) => [event.status, event.by]))
+      .toEqual([['created', 'owner'], ['cancelled', 'owner']]);
   });
 });

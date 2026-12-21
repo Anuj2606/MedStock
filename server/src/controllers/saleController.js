@@ -1,8 +1,22 @@
-import { createSale, listSales, returnSale } from '../services/saleService.js';
+import {
+  createSale,
+  exportSalesCsv,
+  listSales,
+  returnSale,
+} from '../services/saleService.js';
 
 export async function getSales(request, response) {
   const sales = await listSales(request.user.id);
   response.status(200).json({ sales });
+}
+
+export async function getSalesExport(request, response) {
+  const csv = await exportSalesCsv(request.user.id, request.validated.query);
+  response
+    .status(200)
+    .set('Content-Type', 'text/csv; charset=utf-8')
+    .set('Content-Disposition', 'attachment; filename="sales.csv"')
+    .send(csv);
 }
 
 export async function postSale(request, response) {

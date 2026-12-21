@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Assistant from './pages/Assistant.jsx';
 import Account from './pages/Account.jsx';
 import ConfirmDispatch from './pages/ConfirmDispatch.jsx';
 import Dashboard from './pages/Dashboard.jsx';
+import ExpiryLoss from './pages/ExpiryLoss.jsx';
 import Login from './pages/Login.jsx';
 import Medicines from './pages/Medicines.jsx';
 import Restock from './pages/Restock.jsx';
@@ -14,10 +15,30 @@ const pages = [
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'medicines', label: 'Medicines' },
   { id: 'sales', label: 'Sales' },
+  { id: 'expiry-loss', label: 'Expiry loss', icon: 'monitoring' },
   { id: 'restock', label: 'Restock' },
   { id: 'assistant', label: 'Doosey', icon: 'smart_toy' },
   { id: 'account', label: 'Account', icon: 'manage_accounts' },
 ];
+
+const pagePaths = {
+  dashboard: '/',
+  medicines: '/medicines',
+  sales: '/sales',
+  'expiry-loss': '/expiry-loss',
+  restock: '/restock',
+  'live-orders': '/live-orders',
+  assistant: '/assistant',
+  account: '/account',
+};
+
+const pageByPath = Object.fromEntries(
+  Object.entries(pagePaths).map(([page, path]) => [path, page]),
+);
+
+function getPageFromPathname() {
+  return pageByPath[window.location.pathname.replace(/\/+$/, '') || '/'] || 'dashboard';
+}
 
 function Page({
   page,
@@ -35,12 +56,17 @@ function Page({
   if (page === 'sales') {
     return <Sales token={token} initialMedicineId={selectedMedicineId} />;
   }
-  if (page === 'restock') {
+  if (page === 'expiry-loss') {
+    return <ExpiryLoss token={token} />;
+  }
+  if (page === 'restock' || page === 'live-orders') {
     return (
       <Restock
         token={token}
         draftId={assistantDraftId}
         initialMedicineId={selectedMedicineId}
+        focusLiveOrders={page === 'live-orders'}
+        onOpenLiveOrders={() => onNavigate('live-orders')}
       />
     );
   }
@@ -62,12 +88,23 @@ function Page({
 
 export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('medstock-token'));
-  const [page, setPage] = useState('dashboard');
+  const [page, setPage] = useState(getPageFromPathname);
   const [assistantDraftId, setAssistantDraftId] = useState('');
   const [selectedMedicineId, setSelectedMedicineId] = useState('');
   const isResetPasswordPage = window.location.pathname.replace(/\/+$/, '') === '/reset-password';
   const isConfirmDispatchPage = window.location.pathname.replace(/\/+$/, '') === '/confirm-dispatch';
   const isSupplierOrderPage = window.location.pathname.replace(/\/+$/, '') === '/supplier/order';
+
+  useEffect(() => {
+    function handlePopState() {
+      setPage(getPageFromPathname());
+      setAssistantDraftId('');
+      setSelectedMedicineId('');
+    }
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   function login(nextToken) {
     localStorage.setItem('medstock-token', nextToken);
@@ -79,28 +116,36 @@ export default function App() {
     setToken(null);
   }
 
+  function showPage(nextPage) {
+    const path = pagePaths[nextPage];
+    if (path && window.location.pathname !== path) {
+      window.history.pushState({}, '', path);
+    }
+    setPage(nextPage);
+  }
+
   function navigate(nextPage) {
     setAssistantDraftId('');
     setSelectedMedicineId('');
-    setPage(nextPage);
+    showPage(nextPage);
   }
 
   function openRestockDraft(draftId) {
     setSelectedMedicineId('');
     setAssistantDraftId(draftId);
-    setPage('restock');
+    showPage('restock');
   }
 
   function openSaleForMedicine(medicineId = '') {
     setAssistantDraftId('');
     setSelectedMedicineId(medicineId);
-    setPage('sales');
+    showPage('sales');
   }
 
   function openRestockForMedicine(medicineId = '') {
     setAssistantDraftId('');
     setSelectedMedicineId(medicineId);
-    setPage('restock');
+    showPage('restock');
   }
 
   if (isResetPasswordPage) return <ResetPassword />;
@@ -126,7 +171,7 @@ export default function App() {
             aria-label="Main navigation"
           >
             {pages.map(({ id, label, icon }) => {
-              const active = page === id;
+              const active = page === id || (id === 'restock' && page === 'live-orders');
               return (
                 <button
                   className={active ? 'nav-link nav-link-active' : 'nav-link'}

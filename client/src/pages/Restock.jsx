@@ -8,9 +8,16 @@ function formatHistoryDate(value) {
   return value ? new Date(value).toLocaleString() : '—';
 }
 
-export default function Restock({ token, draftId, initialMedicineId = '' }) {
+export default function Restock({
+  token,
+  draftId,
+  initialMedicineId = '',
+  focusLiveOrders = false,
+  onOpenLiveOrders,
+}) {
   const [medicines, setMedicines] = useState([]);
   const [liveOrders, setLiveOrders] = useState([]);
+  const [expandedOrderId, setExpandedOrderId] = useState('');
   const [medicineId, setMedicineId] = useState(initialMedicineId);
   const [quantity, setQuantity] = useState('30');
   const [channel, setChannel] = useState('email');
@@ -56,8 +63,8 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
     if (showLoading) setOrdersLoading(true);
     setOrdersError(null);
     try {
-      const result = await api('/restock/history', { token });
-      setLiveOrders(result.history);
+      const result = await api('/restock/orders', { token });
+      setLiveOrders(result.orders);
     } catch (requestError) {
       setOrdersError(requestError);
     } finally {
@@ -81,6 +88,12 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
       window.removeEventListener('focus', refreshOnFocus);
     };
   }, [loadLiveOrders]);
+
+  useEffect(() => {
+    if (focusLiveOrders && !ordersLoading && liveOrders.length > 0) {
+      setExpandedOrderId((current) => current || liveOrders[0]._id);
+    }
+  }, [focusLiveOrders, liveOrders, ordersLoading]);
 
   useEffect(() => {
     if (!draftId) return undefined;
@@ -222,21 +235,31 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden">
       {/* Compact Page Header */}
-      <section className="flex shrink-0 items-center justify-between gap-3">
+      <section className={`flex shrink-0 items-center justify-between gap-3 ${focusLiveOrders ? 'hidden' : ''}`}>
         <div className="flex min-w-0 items-baseline gap-x-3 gap-y-0.5">
           <h1 className="page-title">Restock</h1>
           <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
             Create supplier drafts. Nothing is sent until you confirm.
           </p>
         </div>
+        <button
+          type="button"
+          className="button-secondary shrink-0"
+          onClick={onOpenLiveOrders}
+        >
+          <span className="material-symbols-outlined text-[17px]" aria-hidden="true">
+            inventory
+          </span>
+          <span>Live orders</span>
+        </button>
       </section>
 
-      <div className="shrink-0 empty:hidden">
+      <div className={`shrink-0 empty:hidden ${focusLiveOrders ? 'hidden' : ''}`}>
         <ErrorMessage error={error} />
         {loadingDraft && <Loading label="Loading saved restock draft…" />}
       </div>
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 overflow-hidden lg:grid-cols-12">
+      <div className={`grid min-h-0 flex-1 grid-cols-1 items-stretch gap-3 overflow-hidden lg:grid-cols-12 ${focusLiveOrders ? 'hidden' : ''}`}>
         {/* Left: Create Draft Form (5 cols) */}
         <section className="flex min-h-0 flex-col rounded-lg border border-outline-variant bg-surface-container-lowest p-4 shadow-sm lg:col-span-5">
           <h2 className="font-headline text-[18px] font-semibold text-on-surface">
@@ -513,7 +536,8 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
         </section>
       </div>
 
-      <section className="flex max-h-48 shrink-0 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest p-3 shadow-sm">
+      {focusLiveOrders && (
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest p-3 shadow-sm">
         <div className="mb-2 flex shrink-0 items-center justify-between gap-3">
           <h2 className="font-headline text-[16px] font-semibold text-on-surface">
             Live orders
@@ -543,10 +567,11 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
               <thead className="sticky top-0 bg-surface-container-lowest">
                 <tr className="border-b border-outline-variant font-label text-label-sm text-on-surface-variant">
                   <th className="px-3 py-2">Supplier</th>
-                  <th className="px-3 py-2">Medicine</th>
+                  <th className="px-3 py-2">Order lines</th>
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Sent</th>
                   <th className="px-3 py-2">Dispatched</th>
+                  <th className="px-3 py-2">Details</th>
                 </tr>
               </thead>
               <tbody>
@@ -556,21 +581,27 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
                     className="border-b border-surface-container-high font-body text-body-sm text-on-surface"
                   >
                     <td className="px-3 py-2">
-                      <div>{order.supplierName}</div>
-                      {order.supplierEmail && (
-                        <div className="text-label-sm text-on-surface-variant">
-                          {order.supplierEmail}
+                      {order.supplierName}
+                    </td>
+                    <td className="px-3 py-2">
+                      {(Array.isArray(order.lines) ? order.lines : []).map((line) => (
+                        <div key={`${line.medicineId}-${line.batchNo}`}>
+                          {line.medicineName} · {line.batchNo} · {line.quantity}
                         </div>
-                      )}
+                      ))}
                     </td>
                     <td className="px-3 py-2">
-                      {order.medicineName} · {order.quantity}
-                    </td>
-                    <td className="px-3 py-2">
-                      <StatusBadge variant={order.status === 'expired' ? 'expiring' : 'healthy'}>
-                        {order.status === 'dispatched'
-                          ? 'Dispatched'
-                          : order.status === 'expired' ? 'Expired' : 'Sent'}
+                      <StatusBadge
+                        variant={order.status === 'cancelled'
+                          ? 'neutral'
+                          : order.status === 'drafted' ? 'expiring' : 'healthy'}
+                      >
+                        {{
+                          drafted: 'Drafted',
+                          sent: 'Sent',
+                          dispatched: 'Dispatched',
+                          cancelled: 'Cancelled',
+                        }[order.status] || order.status}
                       </StatusBadge>
                     </td>
                     <td className="whitespace-nowrap px-3 py-2">
@@ -579,13 +610,36 @@ export default function Restock({ token, draftId, initialMedicineId = '' }) {
                     <td className="whitespace-nowrap px-3 py-2">
                       {formatHistoryDate(order.dispatchedAt)}
                     </td>
+                    <td className="px-3 py-2">
+                      <button
+                        type="button"
+                        className="button-small"
+                        aria-expanded={expandedOrderId === order._id}
+                        onClick={() => setExpandedOrderId((current) => (
+                          current === order._id ? '' : order._id
+                        ))}
+                      >
+                        {expandedOrderId === order._id ? 'Hide details' : 'View details'}
+                      </button>
+                      {expandedOrderId === order._id && (
+                        <ol className="mt-2 space-y-1">
+                          {(Array.isArray(order.events) ? order.events : []).map((event, index) => (
+                            <li key={`${event.status}-${event.at}-${index}`}>
+                              {event.status} · {formatHistoryDate(event.at)} · {event.by}
+                              {event.note ? ` · ${event.note}` : ''}
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )}
         </div>
-      </section>
+        </section>
+      )}
     </div>
   );
 }

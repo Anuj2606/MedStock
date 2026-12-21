@@ -19,6 +19,7 @@ const medicineSchema = new mongoose.Schema(
         message: 'Quantity must be an integer',
       },
     },
+    price: { type: Number, min: 0, default: 0 },
     expiryDate: { type: Date, required: true },
     reorderLevel: {
       type: Number,

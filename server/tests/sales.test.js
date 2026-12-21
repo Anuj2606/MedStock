@@ -85,6 +85,74 @@ describe('Sales API', () => {
     expect(response.body.sales[0].soldAt).toBeTruthy();
   });
 
+  it('exports scoped sales as escaped CSV with no supplier contact data', async () => {
+    const medicine = await Medicine.create({
+      userId,
+      name: 'Medicine, "special"',
+      batchNo: 'CSV-1',
+      quantity: 8,
+      expiryDate: expiry(40),
+      supplierName: 'Private supplier',
+      supplierPhone: '555-1234',
+      supplierEmail: 'private@example.test',
+    });
+    await withAuth(request(app).post('/api/sales'), token)
+      .send({ medicineId: medicine.id, quantity: 2, soldBy: 'Asha, "Lead"' });
+
+    const otherUser = await User.create({
+      name: 'Other User',
+      email: `csv-other-${Date.now()}@example.test`,
+      passwordHash: 'not-used-for-authentication',
+      role: 'owner',
+    });
+    const foreignMedicine = await Medicine.create({
+      userId: otherUser._id,
+      name: 'Private sale medicine',
+      batchNo: 'FOREIGN-CSV',
+      quantity: 5,
+      expiryDate: expiry(40),
+    });
+    await Sale.create({
+      userId: otherUser._id,
+      medicineName: foreignMedicine.name,
+      medicineId: foreignMedicine._id,
+      batchDetails: [{ batchNo: foreignMedicine.batchNo, quantity: 1 }],
+      quantity: 1,
+      soldBy: 'Other owner',
+      allocations: [{ medicineId: foreignMedicine._id, quantity: 1 }],
+    });
+
+    const today = getTodayInIST();
+    const response = await withAuth(
+      request(app).get(`/api/sales/export.csv?from=${today}&to=${today}`),
+      token,
+    );
+
+    const lines = response.text.trimEnd().split('\r\n');
+    expect(response.status).toBe(200);
+    expect(response.headers['content-type']).toContain('text/csv');
+    expect(response.headers['content-disposition']).toContain('attachment; filename="sales.csv"');
+    expect(lines[0]).toBe(
+      'saleId,soldAt (IST),medicineName,batchNumbers,quantity,status,soldBy',
+    );
+    expect(lines).toHaveLength(2);
+    expect(response.text).toContain('"Medicine, ""special"""');
+    expect(response.text).toContain('"Asha, ""Lead"""');
+    expect(response.text).not.toContain('private@example.test');
+    expect(response.text).not.toContain('555-1234');
+    expect(response.text).not.toContain('Private sale medicine');
+  });
+
+  it('rejects invalid CSV export dates', async () => {
+    const response = await withAuth(
+      request(app).get('/api/sales/export.csv?from=2026-02-30'),
+      token,
+    );
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   it('fills item and batch details for sales created before history snapshots existed', async () => {
     const medicine = await Medicine.create({
       userId,

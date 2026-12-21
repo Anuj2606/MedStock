@@ -17,21 +17,16 @@ export const sendRestockDraftSchema = z.object({
   opened: z.boolean().optional(),
 }).strict();
 
-export const dispatchRestockDraftSchema = z.object({
-  confirm: z.literal(true),
-  opened: z.boolean().optional(),
-}).strict();
-
-export const confirmDispatchSchema = z.object({
-  token: z.string().trim().min(1).max(512),
-}).strict();
-
 export const supplierOrderTokenSchema = z.object({
-  token: z.string().trim().min(1).max(512),
+  token: z.string().regex(/^[a-f\d]{64}$/i),
 }).strict();
 
 export const supplierDispatchSchema = z.object({
-  token: z.string().trim().min(1).max(512),
+  token: z.string().regex(/^[a-f\d]{64}$/i),
+}).strict();
+
+export const cancelRestockDraftSchema = z.object({
+  confirm: z.literal(true),
 }).strict();
 
 export const restockDraftIdSchema = z.object({

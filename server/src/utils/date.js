@@ -14,6 +14,10 @@ export function dateOnlyToDate(value) {
   return new Date(`${value}T00:00:00.000Z`);
 }
 
+export function dateOnlyToIstDate(value) {
+  return new Date(`${value}T00:00:00+05:30`);
+}
+
 export function addDaysToDateOnly(value, days) {
   const date = dateOnlyToDate(value);
   date.setUTCDate(date.getUTCDate() + days);

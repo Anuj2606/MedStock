@@ -1,16 +1,16 @@
 import { Router } from 'express';
 import {
+  cancelRestockDraft,
   getRestockDraftById,
-  getRestockHistoryList,
-  postDispatchRestockDraft,
+  getRestockOrdersList,
   postRestockDraft,
   postSendRestockDraft,
   putRestockDraft,
 } from '../controllers/restockController.js';
 import { validate } from '../middleware/validate.js';
 import {
+  cancelRestockDraftSchema,
   createRestockDraftSchema,
-  dispatchRestockDraftSchema,
   restockDraftIdSchema,
   sendRestockDraftSchema,
   updateRestockDraftSchema,
@@ -19,7 +19,7 @@ import {
 const router = Router();
 
 router.post('/drafts', validate(createRestockDraftSchema), postRestockDraft);
-router.get('/history', getRestockHistoryList);
+router.get('/orders', getRestockOrdersList);
 router.get(
   '/drafts/:id',
   validate(restockDraftIdSchema, 'params'),
@@ -38,10 +38,10 @@ router.post(
   postSendRestockDraft,
 );
 router.post(
-  '/drafts/:id/dispatch',
+  '/drafts/:id/cancel',
   validate(restockDraftIdSchema, 'params'),
-  validate(dispatchRestockDraftSchema),
-  postDispatchRestockDraft,
+  validate(cancelRestockDraftSchema),
+  cancelRestockDraft,
 );
 
 export default router;

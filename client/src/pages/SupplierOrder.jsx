@@ -83,7 +83,7 @@ export default function SupplierOrder() {
             </dl>
             {dispatched ? (
               <p className="mt-4 rounded-md border border-success/30 bg-success-container px-3 py-2 font-label text-label-sm text-on-success-container" role="status">
-                Thank you. The order has been marked as dispatched.
+                Thank you, dispatch recorded.
               </p>
             ) : (
               <>

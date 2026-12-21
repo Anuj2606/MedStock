@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { api } from '../api/client.js';
+import { api, apiBlob } from '../api/client.js';
 import { EmptyState, ErrorMessage, Loading } from '../components/Feedback.jsx';
 import Pagination from '../components/Pagination.jsx';
 import StatusBadge from '../components/StatusBadge.jsx';
@@ -8,6 +8,7 @@ import {
   formatIstShortTime,
   formatIstTimestamp,
   getBatchStatus,
+  getTodayISTString,
 } from '../utils/batchStatus.js';
 
 const HISTORY_PAGE_SIZE = 7;
@@ -26,6 +27,10 @@ export default function Sales({ token, initialMedicineId = '' }) {
   const [returningId, setReturningId] = useState(null);
   const [error, setError] = useState(null);
   const [historyError, setHistoryError] = useState(null);
+  const [exportError, setExportError] = useState(null);
+  const [exportFrom, setExportFrom] = useState('');
+  const [exportTo, setExportTo] = useState('');
+  const [exportLoading, setExportLoading] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [notice, setNotice] = useState('');
 
@@ -131,6 +136,33 @@ export default function Sales({ token, initialMedicineId = '' }) {
       setHistoryError(requestError);
     } finally {
       setReturningId(null);
+    }
+  }
+
+  async function downloadCsv() {
+    setExportLoading(true);
+    setExportError(null);
+    try {
+      const query = new URLSearchParams();
+      if (exportFrom) query.set('from', exportFrom);
+      if (exportTo) query.set('to', exportTo);
+      const queryString = query.toString();
+      const blob = await apiBlob(
+        `/sales/export.csv${queryString ? `?${queryString}` : ''}`,
+        { token },
+      );
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = 'sales.csv';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 0);
+    } catch (requestError) {
+      setExportError(requestError);
+    } finally {
+      setExportLoading(false);
     }
   }
 
@@ -416,7 +448,7 @@ export default function Sales({ token, initialMedicineId = '' }) {
 
       {activeTab === 'history' && (
         <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border border-outline-variant bg-surface-container-lowest shadow-sm">
-          <div className="flex shrink-0 items-center justify-between gap-3 border-b border-surface-container-high px-4 py-2.5">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-surface-container-high px-4 py-2.5">
             <div className="flex flex-wrap items-baseline gap-x-2.5">
               <h2 className="font-headline text-[16px] font-semibold text-on-surface">
                 Sale history
@@ -425,20 +457,51 @@ export default function Sales({ token, initialMedicineId = '' }) {
                 Newest first. Returns restore stock once per sale.
               </p>
             </div>
-            <button
-              className="button-secondary"
-              type="button"
-              onClick={loadHistory}
-              disabled={historyLoading}
-            >
-              <span className="material-symbols-outlined text-[17px] text-on-surface-variant" aria-hidden="true">
-                refresh
-              </span>
-              <span>{historyLoading ? 'Refreshing…' : 'Refresh'}</span>
-            </button>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="flex flex-col gap-1 font-label text-label-sm text-on-surface-variant">
+                From
+                <input
+                  aria-label="Sales export from date"
+                  className="input-control py-1.5"
+                  type="date"
+                  value={exportFrom}
+                  onChange={(event) => setExportFrom(event.target.value)}
+                />
+              </label>
+              <label className="flex flex-col gap-1 font-label text-label-sm text-on-surface-variant">
+                To
+                <input
+                  aria-label="Sales export to date"
+                  className="input-control py-1.5"
+                  type="date"
+                  value={exportTo}
+                  onChange={(event) => setExportTo(event.target.value)}
+                />
+              </label>
+              <button
+                className="button-primary"
+                type="button"
+                onClick={downloadCsv}
+                disabled={exportLoading}
+              >
+                {exportLoading ? 'Preparing CSV…' : 'Download CSV'}
+              </button>
+              <button
+                className="button-secondary"
+                type="button"
+                onClick={loadHistory}
+                disabled={historyLoading}
+              >
+                <span className="material-symbols-outlined text-[17px] text-on-surface-variant" aria-hidden="true">
+                  refresh
+                </span>
+                <span>{historyLoading ? 'Refreshing…' : 'Refresh'}</span>
+              </button>
+            </div>
           </div>
           <div className="shrink-0 px-4 pt-3 empty:hidden">
             <ErrorMessage error={historyError} />
+            <ErrorMessage error={exportError} />
           </div>
 
           {historyLoading && sales.length === 0 ? (

@@ -6,6 +6,7 @@ const medicineFields = {
   name: z.string().trim().min(1),
   batchNo: z.string().trim().min(1),
   quantity: z.number().int().min(0),
+  price: z.number().min(0).optional(),
   expiryDate: dateOnlySchema,
   reorderLevel: z.number().int().min(0).optional(),
   supplierName: z.string().trim().optional(),

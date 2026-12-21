@@ -2,7 +2,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import { env } from '../config/env.js';
 import { Medicine } from '../models/Medicine.js';
 import { RestockDraft } from '../models/RestockDraft.js';
-import { RestockHistory } from '../models/RestockHistory.js';
 import { sendRestockEmail } from './emailService.js';
 
 function createServiceError(statusCode, code, message) {
@@ -17,40 +16,49 @@ function draftMessage(medicine, quantity) {
   return `Hello ${supplier},\n\nPlease restock ${medicine.name} (batch ${medicine.batchNo}) with ${quantity} units.\n\nThank you,\nMedStock`;
 }
 
-async function getDraftAndMedicine(id, userId) {
-  const draft = await RestockDraft.findOne({ _id: id, userId })
-    .select('+dispatchTokenHash +dispatchTokenExpiresAt');
-  if (!draft) {
-    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
-  }
-
-  const medicine = await Medicine.findOne({ _id: draft.medicineId, userId });
-  if (!medicine) {
-    throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
-  }
-  return { draft, medicine };
-}
-
-function assertDraftCanBeSent(draft) {
-  if (draft.status === 'sent') {
-    throw createServiceError(409, 'DRAFT_ALREADY_SENT', 'Restock draft has already been sent');
-  }
-}
-
-function assertDraftCanBeDispatched(draft) {
-  if (draft.status === 'dispatched') {
+function assertCanTransition(order, eventStatus) {
+  const allowed = {
+    created: order.status === 'drafted' && order.events.length === 0,
+    sent: order.status === 'drafted',
+    dispatched: order.status === 'sent',
+    cancelled: order.status === 'drafted',
+  };
+  if (!allowed[eventStatus]) {
+    const alreadyDispatched = order.status === 'dispatched';
     throw createServiceError(
       409,
-      'DRAFT_ALREADY_DISPATCHED',
-      'Restock order has already been dispatched',
+      alreadyDispatched ? 'ORDER_ALREADY_DISPATCHED' : 'INVALID_ORDER_STATUS',
+      alreadyDispatched
+        ? 'Dispatched orders cannot change status'
+        : 'This order cannot change to the requested status',
     );
   }
-  if (draft.status !== 'sent') {
-    throw createServiceError(
-      400,
-      'DRAFT_NOT_SENT',
-      'Only sent restock drafts can be dispatched',
-    );
+}
+
+export async function appendEvent(order, status, by) {
+  assertCanTransition(order, status);
+  const at = new Date();
+  order.status = status === 'created' ? 'drafted' : status;
+  order.events.push({
+    status,
+    at,
+    by,
+    note: {
+      created: 'Draft created',
+      sent: 'Restock order sent',
+      dispatched: 'Order marked as dispatched',
+      cancelled: 'Restock order cancelled',
+    }[status],
+  });
+  return order.save();
+}
+
+function assertDrafted(order) {
+  if (order.status === 'dispatched') {
+    throw createServiceError(409, 'ORDER_ALREADY_DISPATCHED', 'Dispatched orders cannot change status');
+  }
+  if (order.status !== 'drafted') {
+    throw createServiceError(409, 'ORDER_NOT_DRAFTED', 'Only drafted orders can be changed');
   }
 }
 
@@ -81,82 +89,50 @@ export async function createRestockDraft(data, userId) {
     throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
   }
 
-  const draft = await RestockDraft.create({
+  const order = new RestockDraft({
     ...data,
     userId,
+    medicineName: medicine.name,
+    batchNo: medicine.batchNo,
+    supplierName: medicine.supplierName || 'Supplier',
+    supplierEmail: medicine.supplierEmail,
+    lines: [{
+      medicineId: medicine._id,
+      medicineName: medicine.name,
+      batchNo: medicine.batchNo,
+      quantity: data.quantity,
+    }],
     message: draftMessage(medicine, data.quantity),
   });
-  return draft;
+  await appendEvent(order, 'created', 'owner');
+  return order;
 }
 
 export async function getRestockDraft(id, userId) {
-  const draft = await RestockDraft.findOne({ _id: id, userId });
-  if (!draft) {
+  const order = await RestockDraft.findOne({ _id: id, userId });
+  if (!order) {
     throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
   }
-  return draft;
+  return order;
 }
 
 export async function updateRestockDraft(id, { message }, userId) {
-  const draft = await RestockDraft.findOne({ _id: id, userId });
-  if (!draft) {
+  const order = await RestockDraft.findOne({ _id: id, userId });
+  if (!order) {
     throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
   }
-  if (draft.status === 'sent') {
-    throw createServiceError(409, 'DRAFT_ALREADY_SENT', 'Sent restock drafts cannot be edited');
-  }
-
-  const updatedDraft = await RestockDraft.findOneAndUpdate(
-    { _id: id, userId },
-    { $set: { message } },
-    { new: true, runValidators: true },
-  );
-  if (!updatedDraft) {
-    const currentDraft = await RestockDraft.findOne({ _id: draft._id, userId });
-    if (!currentDraft) {
-      throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
-    }
-    if (currentDraft.status === 'sent') {
-      throw createServiceError(409, 'DRAFT_ALREADY_SENT', 'Sent restock drafts cannot be edited');
-    }
-    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
-  }
-  return updatedDraft;
+  assertDrafted(order);
+  order.message = message;
+  return order.save();
 }
 
-async function markDraftSent(draft, userId, dispatchToken = null) {
-  const sentAt = new Date();
-  const updates = { status: 'sent', sentAt };
-  if (dispatchToken) Object.assign(updates, dispatchToken);
-  const updatedDraft = await RestockDraft.findOneAndUpdate(
-    { _id: draft._id, userId, status: 'drafted' },
-    { $set: updates },
-    { new: true, runValidators: true },
-  );
-  if (!updatedDraft) {
-    const currentDraft = await RestockDraft.findOne({ _id: draft._id, userId });
-    if (!currentDraft) {
-      throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
-    }
-    assertDraftCanBeSent(currentDraft);
+export async function cancelRestockDraft(id, userId) {
+  const order = await RestockDraft.findOne({ _id: id, userId });
+  if (!order) {
     throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
   }
-  return updatedDraft;
-}
-
-async function createSentHistory(draft, medicine, userId, sentAt) {
-  return RestockHistory.create({
-    userId,
-    draftId: draft._id,
-    supplierName: medicine.supplierName || 'Supplier',
-    supplierEmail: medicine.supplierEmail,
-    medicineId: medicine._id,
-    medicineName: medicine.name,
-    quantity: draft.quantity,
-    channel: draft.channel,
-    status: 'sent',
-    sentAt,
-  });
+  assertDrafted(order);
+  return appendEvent(order, 'cancelled', 'owner');
 }
 
 function escapeHtml(value) {
@@ -170,10 +146,13 @@ function escapeHtml(value) {
 }
 
 export async function sendRestockDraft(id, { opened = false }, userId) {
-  const { draft, medicine } = await getDraftAndMedicine(id, userId);
-  assertDraftCanBeSent(draft);
+  const order = await RestockDraft.findOne({ _id: id, userId });
+  if (!order) {
+    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
+  }
+  assertDrafted(order);
 
-  if (draft.channel === 'email') {
+  if (order.channel === 'email') {
     if (opened) {
       throw createServiceError(
         400,
@@ -181,7 +160,7 @@ export async function sendRestockDraft(id, { opened = false }, userId) {
         'The opened confirmation is only valid for WhatsApp drafts',
       );
     }
-    if (!medicine.supplierEmail) {
+    if (!order.supplierEmail) {
       throw createServiceError(
         400,
         'SUPPLIER_EMAIL_REQUIRED',
@@ -190,193 +169,100 @@ export async function sendRestockDraft(id, { opened = false }, userId) {
     }
 
     const rawDispatchToken = randomBytes(32).toString('hex');
-    const dispatchTokenHash = createHash('sha256').update(rawDispatchToken).digest('hex');
-    const dispatchTokenExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    const clientOrigin = env.CLIENT_ORIGIN.replace(/\/$/, '');
-    const supplierOrderUrl = `${clientOrigin}/supplier/order?token=${encodeURIComponent(rawDispatchToken)}`;
+    const supplierOrderUrl = `${env.CLIENT_ORIGIN.replace(/\/$/, '')}/supplier/order?token=${encodeURIComponent(rawDispatchToken)}`;
     const safeSupplierOrderUrl = escapeHtml(supplierOrderUrl);
-    const htmlMessage = escapeHtml(draft.message).replace(/\r?\n/g, '<br>');
+    const htmlMessage = escapeHtml(order.message).replace(/\r?\n/g, '<br>');
+
     await sendRestockEmail({
-      to: medicine.supplierEmail,
-      subject: `Restock request: ${medicine.name}`,
-      text: `${draft.message}\n\nTrack or confirm this order: ${supplierOrderUrl}`,
+      to: order.supplierEmail,
+      subject: `Restock request: ${order.medicineName}`,
+      text: `${order.message}\n\nTrack or confirm this order: ${supplierOrderUrl}`,
       html: `<p>${htmlMessage}</p><p>Track or confirm this order: <a href="${safeSupplierOrderUrl}">${safeSupplierOrderUrl}</a></p>`,
     });
-    const sentDraft = await markDraftSent(draft, userId, {
-      dispatchTokenHash,
-      dispatchTokenExpiresAt,
-    });
-    await createSentHistory(draft, medicine, userId, sentDraft.sentAt);
-    return { draft: sentDraft, link: null, requiresOpenConfirmation: false };
+
+    order.dispatchTokenHash = createHash('sha256').update(rawDispatchToken).digest('hex');
+    order.dispatchTokenExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    order.sentAt = new Date();
+    const sentOrder = await appendEvent(order, 'sent', 'owner');
+    return { draft: sentOrder, link: null, requiresOpenConfirmation: false };
   }
 
-  const link = whatsappLink(medicine.supplierPhone, draft.message);
+  const medicine = await Medicine.findOne({ _id: order.medicineId, userId });
+  if (!medicine) {
+    throw createServiceError(404, 'NOT_FOUND', 'Medicine not found');
+  }
+  const link = whatsappLink(medicine.supplierPhone, order.message);
   if (!opened) {
-    return { draft, link, requiresOpenConfirmation: true };
+    return { draft: order, link, requiresOpenConfirmation: true };
   }
 
-  const sentDraft = await markDraftSent(draft, userId);
-  await createSentHistory(draft, medicine, userId, sentDraft.sentAt);
-  return { draft: sentDraft, link, requiresOpenConfirmation: false };
+  order.sentAt = new Date();
+  const sentOrder = await appendEvent(order, 'sent', 'owner');
+  return { draft: sentOrder, link, requiresOpenConfirmation: false };
 }
 
-async function markDraftDispatched(draft, userId) {
-  const dispatchedAt = new Date();
-  const filter = { _id: draft._id, userId, status: 'sent' };
-  const updates = { status: 'dispatched', dispatchedAt };
-  if (draft.dispatchTokenHash) {
-    filter.dispatchTokenHash = draft.dispatchTokenHash;
-    updates.dispatchTokenReplayHash = createHash('sha256')
-      .update(draft.dispatchTokenHash)
-      .digest('hex');
-    updates.dispatchTokenReplayExpiresAt = draft.dispatchTokenExpiresAt;
-  }
-  const updatedDraft = await RestockDraft.findOneAndUpdate(
-    filter,
-    {
-      $set: updates,
-      $unset: { dispatchTokenHash: 1, dispatchTokenExpiresAt: 1 },
-    },
-    { new: true, runValidators: true },
-  );
-  if (!updatedDraft) {
-    const currentDraft = await RestockDraft.findOne({ _id: draft._id, userId });
-    if (!currentDraft) {
-      throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
-    }
-    assertDraftCanBeDispatched(currentDraft);
-    throw createServiceError(404, 'NOT_FOUND', 'Restock draft not found');
-  }
-  await RestockHistory.findOneAndUpdate(
-    { draftId: draft._id, userId, status: 'sent' },
-    { $set: { status: 'dispatched', dispatchedAt } },
-  );
-  return updatedDraft;
-}
-
-function dispatchMessage(medicine, quantity) {
-  return `Order dispatched: ${medicine.name}, quantity ${quantity}.`;
-}
-
-export async function dispatchRestockDraft(id, { opened = false }, userId) {
-  const { draft, medicine } = await getDraftAndMedicine(id, userId);
-  assertDraftCanBeDispatched(draft);
-
-  const message = dispatchMessage(medicine, draft.quantity);
-  if (draft.channel === 'email') {
-    if (opened) {
-      throw createServiceError(
-        400,
-        'INVALID_DISPATCH_CONFIRMATION',
-        'The opened confirmation is only valid for WhatsApp drafts',
-      );
-    }
-    if (!medicine.supplierEmail) {
-      throw createServiceError(
-        400,
-        'SUPPLIER_EMAIL_REQUIRED',
-        'A supplier email address is required',
-      );
-    }
-
-    await sendRestockEmail({
-      to: medicine.supplierEmail,
-      subject: `Order dispatched: ${medicine.name}`,
-      text: message,
-    });
-    const dispatchedDraft = await markDraftDispatched(draft, userId);
-    return { draft: dispatchedDraft, link: null, requiresOpenConfirmation: false };
-  }
-
-  const link = whatsappLink(medicine.supplierPhone, message);
-  if (!opened) {
-    return { draft, link, requiresOpenConfirmation: true };
-  }
-
-  const dispatchedDraft = await markDraftDispatched(draft, userId);
-  return { draft: dispatchedDraft, link, requiresOpenConfirmation: false };
-}
-
-function invalidDispatchToken() {
-  return createServiceError(
-    400,
-    'INVALID_OR_EXPIRED_DISPATCH_TOKEN',
-    'This dispatch confirmation is invalid, expired, or has already been used',
-  );
-}
-
-export async function confirmRestockDispatch(token) {
-  const dispatchTokenHash = createHash('sha256').update(token).digest('hex');
-  const now = new Date();
-  const draft = await RestockDraft.findOne({
-    dispatchTokenHash,
-    dispatchTokenExpiresAt: { $gt: now },
-    status: 'sent',
-  }).select('+dispatchTokenHash +dispatchTokenExpiresAt');
-  if (!draft) throw invalidDispatchToken();
-
-  const history = await RestockHistory.findOne({
-    draftId: draft._id,
-    userId: draft.userId,
-    status: 'sent',
-  });
-  if (!history) throw invalidDispatchToken();
-
-  const dispatchedAt = new Date();
-  const dispatchTokenReplayHash = createHash('sha256')
-    .update(dispatchTokenHash)
-    .digest('hex');
-  const updatedDraft = await RestockDraft.findOneAndUpdate(
-    {
-      _id: draft._id,
-      userId: draft.userId,
-      status: 'sent',
-      dispatchTokenHash,
-      dispatchTokenExpiresAt: { $gt: dispatchedAt },
-    },
-    {
-      $set: {
-        status: 'dispatched',
-        dispatchedAt,
-        dispatchTokenReplayHash,
-        dispatchTokenReplayExpiresAt: draft.dispatchTokenExpiresAt,
-      },
-      $unset: { dispatchTokenHash: 1, dispatchTokenExpiresAt: 1 },
-    },
-    { new: true, runValidators: true },
-  );
-  if (!updatedDraft) throw invalidDispatchToken();
-
-  const updatedHistory = await RestockHistory.findOneAndUpdate(
-    { draftId: draft._id, userId: draft.userId, status: 'sent' },
-    { $set: { status: 'dispatched', dispatchedAt } },
-    { new: true },
-  );
-  if (!updatedHistory) throw invalidDispatchToken();
-}
-
-export async function getRestockHistory(userId) {
-  const history = await RestockHistory.find({ userId })
-    .sort({ sentAt: -1, _id: -1 })
+export async function getRestockOrders(userId) {
+  const orders = await RestockDraft.find({ userId })
+    .select(
+      'medicineId medicineName batchNo quantity supplierName lines status sentAt dispatchedAt events createdAt',
+    )
+    .sort({ createdAt: -1, _id: -1 })
     .lean();
-  const pendingEmailDraftIds = history
-    .filter((entry) => entry.status === 'sent' && entry.channel === 'email')
-    .map((entry) => entry.draftId);
-  if (pendingEmailDraftIds.length === 0) return history;
+  const legacyMedicineIds = orders
+    .filter((order) => !Array.isArray(order.lines) || order.lines.length === 0)
+    .map((order) => order.medicineId)
+    .filter(Boolean);
+  const medicines = legacyMedicineIds.length > 0
+    ? await Medicine.find({ userId, _id: { $in: legacyMedicineIds } })
+      .select('name batchNo supplierName')
+      .lean()
+    : [];
+  const medicineById = new Map(
+    medicines.map((medicine) => [medicine._id.toString(), medicine]),
+  );
 
-  const expiredDrafts = await RestockDraft.find({
-    userId,
-    _id: { $in: pendingEmailDraftIds },
-    status: 'sent',
-    dispatchTokenExpiresAt: { $lte: new Date() },
-  }).select('_id').lean();
-  const expiredDraftIds = new Set(expiredDrafts.map((draft) => draft._id.toString()));
+  return orders.map((order) => {
+    const medicine = order.medicineId
+      ? medicineById.get(order.medicineId.toString())
+      : null;
+    const lines = Array.isArray(order.lines) && order.lines.length > 0
+      ? order.lines
+      : [{
+        medicineId: order.medicineId,
+        medicineName: order.medicineName || medicine?.name || 'Medicine unavailable',
+        batchNo: order.batchNo || medicine?.batchNo || '—',
+        quantity: order.quantity,
+      }];
+    const events = Array.isArray(order.events) && order.events.length > 0
+      ? order.events
+      : [
+        {
+          status: 'created',
+          at: order.createdAt,
+          by: 'owner',
+          note: 'Draft created',
+        },
+        ...(order.sentAt ? [{
+          status: 'sent',
+          at: order.sentAt,
+          by: 'owner',
+          note: 'Restock order sent',
+        }] : []),
+        ...(order.status === 'dispatched' ? [{
+          status: 'dispatched',
+          at: order.dispatchedAt || order.sentAt || order.createdAt,
+          by: 'system',
+          note: 'Legacy dispatch recorded',
+        }] : []),
+      ];
 
-  return history.map((entry) => (
-    expiredDraftIds.has(entry.draftId.toString())
-      ? { ...entry, status: 'expired' }
-      : entry
-  ));
+    return {
+      ...order,
+      supplierName: order.supplierName || medicine?.supplierName || 'Supplier',
+      lines,
+      events,
+    };
+  });
 }
 
 function supplierOrderUnavailable() {
@@ -385,24 +271,19 @@ function supplierOrderUnavailable() {
 
 export async function getSupplierOrder(token) {
   const dispatchTokenHash = createHash('sha256').update(token).digest('hex');
-  const draft = await RestockDraft.findOne({
+  const order = await RestockDraft.findOne({
     dispatchTokenHash,
     dispatchTokenExpiresAt: { $gt: new Date() },
     status: 'sent',
-  }).select('_id userId medicineId quantity sentAt');
-  if (!draft) throw supplierOrderUnavailable();
-
-  const medicine = await Medicine.findOne({
-    _id: draft.medicineId,
-    userId: draft.userId,
-  }).select('name batchNo');
-  if (!medicine) throw supplierOrderUnavailable();
+  }).select('lines sentAt status');
+  if (!order) throw supplierOrderUnavailable();
 
   return {
-    medicineName: medicine.name,
-    batchNo: medicine.batchNo,
-    quantity: draft.quantity,
-    orderDate: draft.sentAt,
+    medicineName: order.lines[0].medicineName,
+    batchNo: order.lines[0].batchNo,
+    quantity: order.lines[0].quantity,
+    orderDate: order.sentAt,
+    status: order.status,
   };
 }
 
@@ -413,22 +294,27 @@ function orderAlreadyDispatched() {
 export async function dispatchSupplierOrder(token) {
   const dispatchTokenHash = createHash('sha256').update(token).digest('hex');
   const now = new Date();
-  const draft = await RestockDraft.findOne({
+  const order = await RestockDraft.findOne({
     dispatchTokenHash,
     dispatchTokenExpiresAt: { $gt: now },
     status: 'sent',
   }).select('+dispatchTokenHash +dispatchTokenExpiresAt');
 
-  if (!draft) {
-    const replayHash = createHash('sha256').update(dispatchTokenHash).digest('hex');
-    const dispatchedDraft = await RestockDraft.exists({
-      dispatchTokenReplayHash: replayHash,
+  if (!order) {
+    const alreadyDispatched = await RestockDraft.exists({
+      dispatchTokenReplayHash: dispatchTokenHash,
       dispatchTokenReplayExpiresAt: { $gt: now },
       status: 'dispatched',
     });
-    if (dispatchedDraft) throw orderAlreadyDispatched();
+    if (alreadyDispatched) throw orderAlreadyDispatched();
     throw supplierOrderUnavailable();
   }
 
-  await markDraftDispatched(draft, draft.userId);
+  order.dispatchedAt = now;
+  order.dispatchTokenReplayHash = order.dispatchTokenHash;
+  order.dispatchTokenReplayExpiresAt = order.dispatchTokenExpiresAt;
+  order.dispatchTokenHash = undefined;
+  order.dispatchTokenExpiresAt = undefined;
+  const dispatchedOrder = await appendEvent(order, 'dispatched', 'supplier');
+  return { status: dispatchedOrder.status };
 }

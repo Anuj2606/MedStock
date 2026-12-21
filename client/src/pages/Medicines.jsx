@@ -16,6 +16,7 @@ const emptyForm = () => ({
   name: '',
   batchNo: '',
   quantity: '',
+  price: '0',
   expiryDate: '',
   reorderLevel: '10',
   supplierName: '',
@@ -28,6 +29,7 @@ function medicineForm(medicine) {
     name: medicine.name,
     batchNo: medicine.batchNo,
     quantity: String(medicine.quantity),
+    price: String(medicine.price ?? 0),
     expiryDate: formatIsoDate(medicine.expiryDate),
     reorderLevel: String(medicine.reorderLevel),
     supplierName: medicine.supplierName || '',
@@ -295,6 +297,7 @@ export default function Medicines({ token }) {
     const body = {
       ...form,
       quantity: Number(form.quantity),
+      price: Number(form.price),
       reorderLevel: Number(form.reorderLevel),
     };
 
@@ -713,6 +716,17 @@ export default function Medicines({ token }) {
                 placeholder="0"
                 required
                 value={form.quantity}
+                onChange={updateField}
+              />
+              <Field
+                label="Price per unit"
+                name="price"
+                type="number"
+                min="0"
+                step="0.01"
+                mono
+                placeholder="0"
+                value={form.price}
                 onChange={updateField}
               />
               <Field

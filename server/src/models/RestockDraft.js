@@ -1,5 +1,33 @@
 import mongoose from 'mongoose';
 
+const restockLineSchema = new mongoose.Schema(
+  {
+    medicineId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Medicine',
+      required: true,
+    },
+    medicineName: { type: String, required: true },
+    batchNo: { type: String, required: true },
+    quantity: { type: Number, required: true, min: 1 },
+  },
+  { _id: false },
+);
+
+const restockEventSchema = new mongoose.Schema(
+  {
+    status: {
+      type: String,
+      enum: ['created', 'sent', 'dispatched', 'cancelled'],
+      required: true,
+    },
+    at: { type: Date, required: true },
+    by: { type: String, enum: ['owner', 'system', 'supplier'], required: true },
+    note: { type: String, default: '' },
+  },
+  { _id: false },
+);
+
 const restockDraftSchema = new mongoose.Schema(
   {
     userId: {
@@ -13,12 +41,17 @@ const restockDraftSchema = new mongoose.Schema(
       ref: 'Medicine',
       required: true,
     },
+    medicineName: { type: String, required: true },
+    batchNo: { type: String, required: true },
     quantity: { type: Number, required: true, min: 1 },
+    supplierName: { type: String, required: true },
+    supplierEmail: { type: String },
+    lines: { type: [restockLineSchema], required: true },
     channel: { type: String, enum: ['email', 'whatsapp'], required: true },
     message: { type: String, required: true, trim: true },
     status: {
       type: String,
-      enum: ['drafted', 'sent', 'dispatched'],
+      enum: ['drafted', 'sent', 'dispatched', 'cancelled'],
       required: true,
       default: 'drafted',
     },
@@ -29,8 +62,20 @@ const restockDraftSchema = new mongoose.Schema(
     dispatchTokenExpiresAt: { type: Date, select: false },
     dispatchTokenReplayHash: { type: String, select: false },
     dispatchTokenReplayExpiresAt: { type: Date, select: false },
+    events: { type: [restockEventSchema], default: [] },
   },
-  { versionKey: false },
+  {
+    versionKey: false,
+    toJSON: {
+      transform(document, result) {
+        delete result.dispatchTokenHash;
+        delete result.dispatchTokenExpiresAt;
+        delete result.dispatchTokenReplayHash;
+        delete result.dispatchTokenReplayExpiresAt;
+        return result;
+      },
+    },
+  },
 );
 
 export const RestockDraft = mongoose.model('RestockDraft', restockDraftSchema);

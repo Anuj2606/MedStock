@@ -2,7 +2,6 @@ import mongoose from 'mongoose';
 import { AssistantConversation } from '../models/AssistantConversation.js';
 import { Medicine } from '../models/Medicine.js';
 import { RestockDraft } from '../models/RestockDraft.js';
-import { RestockHistory } from '../models/RestockHistory.js';
 import { Sale } from '../models/Sale.js';
 import { User } from '../models/User.js';
 import { env } from './env.js';
@@ -22,7 +21,6 @@ export async function connectDatabase(uri = env.MONGODB_URI) {
     Medicine.init(),
     Sale.init(),
     RestockDraft.init(),
-    RestockHistory.init(),
     AssistantConversation.init(),
   ]);
 

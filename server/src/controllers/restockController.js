@@ -1,9 +1,8 @@
 import {
+  cancelRestockDraft as cancelRestockDraftService,
   createRestockDraft,
-  dispatchRestockDraft,
+  getRestockOrders,
   getRestockDraft,
-  getRestockHistory,
-  confirmRestockDispatch,
   sendRestockDraft,
   updateRestockDraft,
 } from '../services/restockService.js';
@@ -27,23 +26,9 @@ export async function postSendRestockDraft(request, response) {
   response.status(200).json(result);
 }
 
-export async function postDispatchRestockDraft(request, response) {
-  const result = await dispatchRestockDraft(
-    request.validated.params.id,
-    request.validated.body,
-    request.user.id,
-  );
-  response.status(200).json(result);
-}
-
-export async function postConfirmRestockDispatch(request, response) {
-  await confirmRestockDispatch(request.validated.body.token);
-  response.status(200).json({ message: 'Dispatch confirmed successfully.' });
-}
-
-export async function getRestockHistoryList(request, response) {
-  const history = await getRestockHistory(request.user.id);
-  response.status(200).json({ history });
+export async function getRestockOrdersList(request, response) {
+  const orders = await getRestockOrders(request.user.id);
+  response.status(200).json({ orders });
 }
 
 export async function putRestockDraft(request, response) {
@@ -53,4 +38,12 @@ export async function putRestockDraft(request, response) {
     request.user.id,
   );
   response.status(200).json({ draft });
+}
+
+export async function cancelRestockDraft(request, response) {
+  const order = await cancelRestockDraftService(
+    request.validated.params.id,
+    request.user.id,
+  );
+  response.status(200).json({ draft: order });
 }
