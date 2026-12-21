@@ -10,6 +10,13 @@ export class ApiError extends Error {
   }
 }
 
+/** A rejected token (expired, or replaced after a password change) means the owner must sign in again. */
+function notifyIfSessionEnded(token, status, code) {
+  if (token && status === 401 && code === 'UNAUTHORIZED') {
+    window.dispatchEvent(new Event('medstock:session-ended'));
+  }
+}
+
 export async function api(path, { token, body, ...options } = {}) {
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
@@ -41,6 +48,7 @@ export async function api(path, { token, body, ...options } = {}) {
 
   if (!response.ok) {
     const code = payload.error?.code;
+    notifyIfSessionEnded(token, response.status, code);
     const message = response.status === 404 && code === 'NOT_FOUND'
       ? 'This item is unavailable or you do not have access to it.'
       : payload.error?.message || 'The request could not be completed';
@@ -70,6 +78,7 @@ export async function apiBlob(path, { token, ...options } = {}) {
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
     const code = payload.error?.code;
+    notifyIfSessionEnded(token, response.status, code);
     const message = response.status === 404 && code === 'NOT_FOUND'
       ? 'This item is unavailable or you do not have access to it.'
       : payload.error?.message || 'The request could not be completed';

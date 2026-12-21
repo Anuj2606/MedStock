@@ -113,9 +113,6 @@ export default function Account({ token, onTokenChange }) {
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 pb-6">
         <section>
           <h1 className="page-title">Account</h1>
-          <p className="mt-1 font-body text-body-md text-on-surface-variant">
-            Manage your account details and password.
-          </p>
         </section>
 
         {loading ? (

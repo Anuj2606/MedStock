@@ -224,6 +224,26 @@ export const HANDLERS = {
     };
   },
 
+  medicine_price: ({ s, slots }) => {
+    const names = slots.names || [];
+    if (names.length === 0) {
+      return { text: "Which medicine's price do you want? For example: \"What is the price of Paracetamol?\"", sources: [], followUps: [] };
+    }
+    const lines = [];
+    const sources = [];
+    for (const wanted of names.slice(0, 3)) {
+      const group = s.byName.get(wanted.toLowerCase());
+      if (!group) continue;
+      const prices = [...new Set(group.batches.filter((batch) => batch.price > 0).map((batch) => batch.price))];
+      sources.push(...group.batches.slice(0, 2).map(batchSource));
+      if (prices.length === 0) lines.push(`No price is saved for ${group.name} yet.`);
+      else if (prices.length === 1) lines.push(`${group.name} is priced at ${money(prices[0])} per unit.`);
+      else lines.push(`${group.name} has different prices by batch:\n${bullets(group.batches.filter((batch) => batch.price > 0).map((batch) => `${batch.batchNo}: ${money(batch.price)} per unit`))}`);
+    }
+    if (lines.length === 0) return notFound;
+    return { text: lines.join('\n'), sources: sources.slice(0, 4), followUps: [`How much ${names[0]} do we have?`] };
+  },
+
   list_medicines: ({ s }) => {
     const groups = [...s.byName.values()].sort((first, second) => first.name.localeCompare(second.name));
     const lines = groups.map((group) => {
@@ -316,10 +336,10 @@ export const HANDLERS = {
     const names = (slots.names || []).map((name) => name.toLowerCase());
     const label = slots.names[0];
     const sold = salesInRange(s, range).filter((sale) => names.includes(sale.name.toLowerCase()) && sale.status === 'sold');
-    if (sold.length === 0) return { text: `You haven't sold any ${label} in ${range.label}.`, sources: [], followUps: [`How much ${label} do we have?`] };
+    if (sold.length === 0) return { text: `You haven't sold any ${label} during ${range.label}.`, sources: [], followUps: [`How much ${label} do we have?`] };
     const total = sold.reduce((sum, sale) => sum + sale.quantity, 0);
     return {
-      text: `You sold ${units(total)} of ${label} in ${range.label} (${plural(sold.length, 'sale')}). The latest was on ${formatDay(sold[0].day)}.`,
+      text: `You sold ${units(total)} of ${label} during ${range.label} (${plural(sold.length, 'sale')}). The latest was on ${formatDay(sold[0].day)}.`,
       sources: sold.slice(0, 3).map(saleSource),
       followUps: [`How much ${label} do we have?`],
     };
@@ -338,9 +358,9 @@ export const HANDLERS = {
   returns_summary: ({ s, slots }) => {
     const range = slots.range || lastDaysRange(s.today, DEFAULT_SALES_DAYS);
     const returned = salesInRange(s, range).filter((sale) => sale.status === 'returned');
-    if (returned.length === 0) return { text: `No sales were returned in ${range.label}.`, sources: [], followUps: ['How were sales this week?'] };
+    if (returned.length === 0) return { text: `No sales were returned during ${range.label}.`, sources: [], followUps: ['How were sales this week?'] };
     return {
-      text: `${plural(returned.length, 'sale')} ${returned.length === 1 ? 'was' : 'were'} returned in ${range.label}:\n${bullets(returned.map((sale) => `${formatDay(sale.day)}: ${units(sale.quantity)} of ${sale.name}`))}`,
+      text: `${plural(returned.length, 'sale')} ${returned.length === 1 ? 'was' : 'were'} returned during ${range.label}:\n${bullets(returned.map((sale) => `${formatDay(sale.day)}: ${units(sale.quantity)} of ${sale.name}`))}`,
       sources: returned.slice(0, 3).map(saleSource),
       followUps: [],
     };
@@ -417,7 +437,7 @@ export const HANDLERS = {
     }
     if (bySupplier.size === 0) return { text: "You haven't saved any suppliers yet.", sources: [], followUps: [] };
     return {
-      text: `You buy from ${plural(bySupplier.size, 'supplier')}:\n${bullets([...bySupplier.entries()].map(([supplier, meds]) => `${supplier}: ${joinNames([...meds].slice(0, 3))}${meds.size > 3 ? ` and ${meds.size - 3} more` : ''}`))}`,
+      text: `You buy from ${plural(bySupplier.size, 'supplier')}:\n${bullets([...bySupplier.entries()].map(([supplier, meds]) => `${supplier}: ${[...meds].slice(0, 3).join(', ')}${meds.size > 3 ? ` and ${meds.size - 3} more` : ''}`))}`,
       sources: [],
       followUps: ['Which orders are pending?'],
     };

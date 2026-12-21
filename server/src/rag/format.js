@@ -11,7 +11,9 @@ export function plural(count, singular, pluralForm = `${singular}s`) {
 }
 
 export function money(value) {
-  return `₹${Number(value).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+  const amount = Number(value);
+  const digits = Number.isInteger(amount) ? 0 : 2;
+  return `₹${amount.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: 2 })}`;
 }
 
 export function daysPhrase(daysLeft) {

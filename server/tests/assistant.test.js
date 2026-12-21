@@ -518,6 +518,23 @@ describe('Doosey RAG pipeline', () => {
     expect((await ask('what is the recent draught status')).body.intent).toBe('orders_status');
   });
 
+  it('answers price questions and formats money and wording cleanly', async () => {
+    await make({ name: 'Priced Drug', batchNo: 'PR1', quantity: 20, price: 12.5 });
+    await make({ name: 'Second Drug', batchNo: 'PR2', quantity: 10, price: 1000 });
+    const price = await ask('what is the price of priced drug');
+    expect(price.body.intent).toBe('medicine_price');
+    expect(price.body.reply).toContain('Priced Drug is priced at ₹12.50 per unit.');
+
+    const value = await ask('what is my stock worth');
+    expect(value.body.reply).toContain('₹10,250');
+    expect(value.body.reply).not.toMatch(/₹10,250\.\d/);
+
+    const sales = await ask('sales of priced drug this week');
+    expect(sales.body.reply).toContain('during this week');
+    expect(sales.body.reply).not.toContain('in this week');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('serves the predefined query list', async () => {
     const response = await withAuth(request(app).get('/api/assistant/suggestions'), token);
     expect(response.status).toBe(200);

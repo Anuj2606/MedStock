@@ -353,9 +353,6 @@ export default function Restock({
       <section className={`flex shrink-0 items-center justify-between gap-3 ${focusLiveOrders ? 'hidden' : ''}`}>
         <div className="flex min-w-0 items-baseline gap-x-3 gap-y-0.5">
           <h1 className="page-title">Restock</h1>
-          <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
-            Create supplier drafts. Nothing is sent until you confirm.
-          </p>
         </div>
         <button
           type="button"

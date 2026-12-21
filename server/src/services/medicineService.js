@@ -105,11 +105,21 @@ export async function suggestNextBatch(name, year, userId) {
   return `${prefix}${String(sequence).padStart(2, '0')}`;
 }
 
+/** Reuse the stored spelling of a medicine name so "paracetamol 500 MG" joins "Paracetamol 500 mg" instead of splitting its stock. */
+async function canonicalName(name, userId) {
+  const cleaned = name.replace(/\s+/g, ' ').trim();
+  const existing = await Medicine.findOne({
+    userId,
+    name: { $regex: `^${escapeRegex(cleaned)}$`, $options: 'i' },
+  }).select('name').lean();
+  return existing ? existing.name : cleaned;
+}
+
 export async function createMedicine(data, userId) {
   assertFutureExpiry(data.expiryDate);
 
   try {
-    return await Medicine.create({ ...data, userId });
+    return await Medicine.create({ ...data, name: await canonicalName(data.name, userId), userId });
   } catch (error) {
     throw normalizeDatabaseError(error);
   }
@@ -125,9 +135,12 @@ export async function updateMedicine(id, updates, userId) {
   assertFutureExpiry(expiryDate);
 
   try {
+    const changes = updates.name === undefined
+      ? updates
+      : { ...updates, name: await canonicalName(updates.name, userId) };
     const updatedMedicine = await Medicine.findOneAndUpdate(
       { _id: id, userId },
-      { $set: updates },
+      { $set: changes },
       { new: true, runValidators: true },
     );
     if (!updatedMedicine) {

@@ -101,9 +101,6 @@ export default function Dashboard({ token, onNavigate, onRecordSale, onDraftRest
       <section className="flex shrink-0 items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <h1 className="page-title">Dashboard</h1>
-          <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
-            Expired, expiring, and low-stock medicines.
-          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button

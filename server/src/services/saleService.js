@@ -9,6 +9,11 @@ import {
   isPastDateInIST,
 } from '../utils/date.js';
 
+/** Medicine names match regardless of upper/lower case ("paracetamol 500 MG" is "Paracetamol 500 mg"). */
+function nameMatches(name) {
+  return { $regex: `^${name.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, $options: 'i' };
+}
+
 function createServiceError(statusCode, code, message) {
   const error = new Error(message);
   error.statusCode = statusCode;
@@ -37,7 +42,7 @@ export async function createSale(data, userId) {
       }
 
       const name = selectedBatch ? selectedBatch.name : data.name;
-      const batches = await Medicine.find({ name, userId })
+      const batches = await Medicine.find({ name: nameMatches(name), userId })
         .sort({ expiryDate: 1, _id: 1 })
         .session(session);
       if (batches.length === 0) {

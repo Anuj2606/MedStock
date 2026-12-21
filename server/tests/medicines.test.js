@@ -118,6 +118,24 @@ describe('Medicine API', () => {
     expect(duplicate.body.error.code).toBe('DUPLICATE_BATCH');
   });
 
+  it('keeps one spelling per medicine name, ignoring case and extra spaces', async () => {
+    const first = await withAuth(request(app).post('/api/medicines'), token).send({
+      name: 'Casing Test 500 mg', batchNo: 'CASE-1', quantity: 5, expiryDate: expiry(40),
+    });
+    const second = await withAuth(request(app).post('/api/medicines'), token).send({
+      name: '  casing   TEST 500 MG ', batchNo: 'CASE-2', quantity: 7, expiryDate: expiry(50),
+    });
+
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(second.body.medicine.name).toBe('Casing Test 500 mg');
+
+    const renamed = await withAuth(request(app).put(`/api/medicines/${second.body.medicine._id}`), token)
+      .send({ name: 'CASING TEST 500 mg' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.medicine.name).toBe('Casing Test 500 mg');
+  });
+
   it("suggests distinct owned names using each name's most recent batch", async () => {
     const olderBatch = await Medicine.create({
       userId,

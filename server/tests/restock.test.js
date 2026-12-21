@@ -76,6 +76,15 @@ describe('Restock order API', () => {
       .send({ medicineId: medicine.id, quantity: 20, channel });
   }
 
+  it('rejects an unreasonably large restock quantity', async () => {
+    const medicine = await createMedicine();
+    const response = await withAuth(request(app).post('/api/restock/drafts'), token)
+      .send({ medicineId: medicine.id, quantity: 10000000, channel: 'email' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe('VALIDATION_ERROR');
+  });
+
   async function sendEmail(draftId, ownerToken = token) {
     return withAuth(request(app).post(`/api/restock/drafts/${draftId}/send`), ownerToken)
       .send({ confirm: true });

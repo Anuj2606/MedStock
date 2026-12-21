@@ -199,4 +199,88 @@ describe('Multi-user data isolation', () => {
     expect(await RestockDraft.countDocuments({ userId: userA._id })).toBe(0);
     expect((await Medicine.findOne({ _id: bExpiredMedicine._id, userId: userB._id })).quantity).toBe(0);
   });
+
+  it("hides each owner's medicines and sales from the other owner", async () => {
+    const [aMedicine, bMedicine] = await Medicine.create([
+      {
+        userId: userA._id,
+        name: 'Isolation A only',
+        batchNo: 'ISO-A',
+        quantity: 10,
+        reorderLevel: 0,
+        expiryDate: expiry(40),
+      },
+      {
+        userId: userB._id,
+        name: 'Isolation B only',
+        batchNo: 'ISO-B',
+        quantity: 10,
+        reorderLevel: 0,
+        expiryDate: expiry(40),
+      },
+    ]);
+    const saleA = await withAuth(request(app).post('/api/sales'), tokenA)
+      .send({ medicineId: aMedicine.id, quantity: 2, soldBy: 'Owner A' });
+    const saleB = await withAuth(request(app).post('/api/sales'), tokenB)
+      .send({ medicineId: bMedicine.id, quantity: 3, soldBy: 'Owner B' });
+    expect(saleA.status).toBe(201);
+    expect(saleB.status).toBe(201);
+
+    const owners = [
+      { token: tokenA, user: userA, medicine: aMedicine, sale: saleA.body.sale },
+      { token: tokenB, user: userB, medicine: bMedicine, sale: saleB.body.sale },
+    ];
+
+    for (const [own, other] of [owners, [...owners].reverse()]) {
+      const medicines = await withAuth(request(app).get('/api/medicines'), own.token);
+      expect(medicines.status).toBe(200);
+      expect(medicines.body.medicines.every(({ userId }) => userId === own.user.id)).toBe(true);
+      expect(medicines.body.medicines.map(({ _id }) => _id)).toContain(own.medicine.id);
+      expect(medicines.body.medicines.map(({ _id }) => _id)).not.toContain(other.medicine.id);
+
+      const suggestions = await withAuth(
+        request(app).get('/api/medicines/suggest?q=Isolation'),
+        own.token,
+      );
+      expect(suggestions.status).toBe(200);
+      expect(suggestions.body.suggestions.map(({ name }) => name)).toEqual([own.medicine.name]);
+
+      const sales = await withAuth(request(app).get('/api/sales'), own.token);
+      expect(sales.status).toBe(200);
+      expect(sales.body.sales.every(({ userId }) => userId === own.user.id)).toBe(true);
+      expect(sales.body.sales.map(({ _id }) => _id)).toContain(own.sale._id);
+      expect(sales.body.sales.map(({ _id }) => _id)).not.toContain(other.sale._id);
+
+      const csv = await withAuth(request(app).get('/api/sales/export.csv'), own.token);
+      expect(csv.status).toBe(200);
+      expect(csv.text).toContain(own.sale._id);
+      expect(csv.text).not.toContain(other.sale._id);
+      expect(csv.text).not.toContain(other.medicine.name);
+
+      const updateForeign = await withAuth(
+        request(app).put(`/api/medicines/${other.medicine.id}`),
+        own.token,
+      ).send({ quantity: 99 });
+      const sellForeignByName = await withAuth(request(app).post('/api/sales'), own.token)
+        .send({ name: other.medicine.name, quantity: 1 });
+      const returnForeign = await withAuth(
+        request(app).post(`/api/sales/${other.sale._id}/return`),
+        own.token,
+      );
+
+      for (const [response, message] of [
+        [updateForeign, 'Medicine not found'],
+        [sellForeignByName, 'Medicine not found'],
+        [returnForeign, 'Sale not found'],
+      ]) {
+        expect(response.status).toBe(404);
+        expect(response.body.error).toEqual({ code: 'NOT_FOUND', message, details: null });
+      }
+    }
+
+    expect((await Medicine.findById(aMedicine._id)).quantity).toBe(8);
+    expect((await Medicine.findById(bMedicine._id)).quantity).toBe(7);
+    expect((await Sale.findById(saleA.body.sale._id)).status).toBe('sold');
+    expect((await Sale.findById(saleB.body.sale._id)).status).toBe('sold');
+  });
 });

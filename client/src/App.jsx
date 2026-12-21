@@ -95,6 +95,16 @@ export default function App() {
   const isSupplierOrderPage = window.location.pathname.replace(/\/+$/, '') === '/supplier/order';
 
   useEffect(() => {
+    function handleSessionEnded() {
+      localStorage.removeItem('medstock-token');
+      setToken(null);
+    }
+
+    window.addEventListener('medstock:session-ended', handleSessionEnded);
+    return () => window.removeEventListener('medstock:session-ended', handleSessionEnded);
+  }, []);
+
+  useEffect(() => {
     function handlePopState() {
       setPage(getPageFromPathname());
       setAssistantDraftId('');

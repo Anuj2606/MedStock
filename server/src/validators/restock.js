@@ -4,7 +4,7 @@ const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid id');
 
 export const createRestockDraftSchema = z.object({
   medicineId: objectIdSchema,
-  quantity: z.number().int().min(1),
+  quantity: z.number().int().min(1).max(100000),
   channel: z.enum(['email', 'whatsapp']),
 }).strict();
 

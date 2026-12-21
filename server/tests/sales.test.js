@@ -40,6 +40,31 @@ describe('Sales API', () => {
     }
   });
 
+  it('sells by medicine name regardless of upper or lower case', async () => {
+    await Medicine.create({
+      userId, name: 'Case Drug 10 mg', batchNo: 'CD-1', quantity: 10, expiryDate: expiry(40),
+    });
+    const response = await withAuth(request(app).post('/api/sales'), token)
+      .send({ name: 'case DRUG 10 MG', quantity: 4, soldBy: 'Owner' });
+
+    expect(response.status).toBe(201);
+    expect((await Medicine.findOne({ batchNo: 'CD-1' })).quantity).toBe(6);
+  });
+
+  it('rejects an overly long seller name or medicine name', async () => {
+    await Medicine.create({
+      userId, name: 'Long Name Drug', batchNo: 'LN-1', quantity: 10, expiryDate: expiry(40),
+    });
+    const longSeller = await withAuth(request(app).post('/api/sales'), token)
+      .send({ name: 'Long Name Drug', quantity: 1, soldBy: 'x'.repeat(101) });
+    const longName = await withAuth(request(app).post('/api/sales'), token)
+      .send({ name: 'y'.repeat(201), quantity: 1, soldBy: 'Owner' });
+
+    expect(longSeller.status).toBe(400);
+    expect(longName.status).toBe(400);
+    expect((await Medicine.findOne({ batchNo: 'LN-1' })).quantity).toBe(10);
+  });
+
   it('records a sale and decrements stock', async () => {
     const medicine = await Medicine.create({
       userId,

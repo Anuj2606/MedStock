@@ -56,9 +56,6 @@ export default function ExpiryLoss({ token }) {
       <section className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="page-title">Expiry loss</h1>
-          <p className="font-body text-body-md text-on-surface-variant">
-            Expired stock remaining in your inventory.
-          </p>
         </div>
         <form className="flex flex-wrap items-end gap-2" onSubmit={applyDateRange}>
           <label className="flex flex-col gap-1 font-label text-label-sm text-on-surface-variant">

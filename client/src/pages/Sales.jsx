@@ -204,9 +204,6 @@ export default function Sales({ token, initialMedicineId = '' }) {
       <section className="flex shrink-0 items-center justify-between gap-3">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <h1 className="page-title">Sales</h1>
-          <p className="hidden font-body text-body-md text-on-surface-variant sm:block">
-            Record sales using earliest-expiring stock first.
-          </p>
         </div>
         <div className="flex shrink-0 items-center gap-2" role="tablist" aria-label="Sales sections">
           <button
