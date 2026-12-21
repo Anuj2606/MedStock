@@ -53,13 +53,6 @@ function userNotFound() {
   return error;
 }
 
-function resetAccountNotFound() {
-  const error = new Error('Account not found. Please sign up first.');
-  error.statusCode = 404;
-  error.code = 'ACCOUNT_NOT_FOUND';
-  return error;
-}
-
 export async function postSignup(request, response) {
   const { name, email, password } = request.validated.body;
   if (await User.exists(emailMatches(email))) {
@@ -102,7 +95,11 @@ export async function postForgotPassword(request, response) {
   const { email } = request.validated.body;
   const user = await User.findOne(emailMatches(email));
 
-  if (!user) throw resetAccountNotFound();
+  // Same response whether or not the account exists, so emails cannot be probed.
+  if (!user) {
+    response.status(200).json({ message: PASSWORD_RESET_MESSAGE });
+    return;
+  }
 
   const resetToken = randomBytes(32).toString('hex');
   const passwordResetTokenHash = createHash('sha256').update(resetToken).digest('hex');
@@ -202,7 +199,7 @@ export async function getProfile(request, response) {
 
 export async function patchPassword(request, response) {
   const { currentPassword, newPassword } = request.validated.body;
-  const user = await User.findOne({ _id: request.user.id }).select('+passwordHash');
+  const user = await User.findOne({ _id: request.user.id }).select('+passwordHash +sessionVersion');
   if (!user) {
     throw userNotFound();
   }
@@ -214,6 +211,11 @@ export async function patchPassword(request, response) {
   }
 
   user.passwordHash = await bcrypt.hash(newPassword, 12);
+  // Signs out every other session; this device gets a fresh token below.
+  user.sessionVersion = (user.sessionVersion ?? 0) + 1;
   await user.save();
-  response.status(200).json({ message: 'Password updated successfully' });
+  response.status(200).json({
+    message: 'Password updated successfully',
+    token: createToken(user),
+  });
 }

@@ -18,7 +18,6 @@ const MESSAGES = {
   UNAUTHORIZED: 'Your session has ended. Please sign in again.',
   INVALID_CREDENTIALS: 'The email or password is incorrect.',
   EMAIL_ALREADY_EXISTS: 'An account with this email already exists.',
-  ACCOUNT_NOT_FOUND: 'No account found for this email. Please sign up first.',
   INVALID_OR_EXPIRED_RESET_TOKEN: 'This password reset link is invalid or has expired.',
   INVALID_CURRENT_PASSWORD: 'Your current password is incorrect.',
   VALIDATION_ERROR: 'Please check the details you entered.',

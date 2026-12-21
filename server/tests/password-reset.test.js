@@ -76,20 +76,16 @@ describe('Password reset API', () => {
     return new URL(link).searchParams.get('token');
   }
 
-  it('sends a reset link for an existing email and asks unknown emails to sign up', async () => {
+  it('sends a reset link for an existing email and gives unknown emails the same response', async () => {
     await createOwner();
 
     const existing = await requestReset(`  ${ownerEmail.toUpperCase()}  `);
     const unknown = await requestReset('unknown@example.test');
 
     expect(existing.status).toBe(200);
-    expect(unknown.status).toBe(404);
+    expect(unknown.status).toBe(200);
     expect(existing.body).toEqual({ message: resetMessage });
-    expect(unknown.body.error).toEqual({
-      code: 'ACCOUNT_NOT_FOUND',
-      message: 'Account not found. Please sign up first.',
-      details: null,
-    });
+    expect(unknown.body).toEqual({ message: resetMessage });
     expectNoSensitiveFields(existing);
     expectNoSensitiveFields(unknown);
     expect(sendMail).toHaveBeenCalledTimes(1);

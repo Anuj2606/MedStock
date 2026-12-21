@@ -43,6 +43,9 @@ function validateMedicine(values) {
   else if (values.expiryDate < getTodayISTString()) found.expiryDate = 'Expiry date cannot be in the past.';
   if (isBlank(values.reorderLevel)) found.reorderLevel = 'Enter the reorder level.';
   else if (!isWholeNumber(values.reorderLevel)) found.reorderLevel = 'Reorder level must be a whole number, 0 or more.';
+  if (!isBlank(values.supplierEmail) && !/^\S+@\S+\.\S+$/.test(values.supplierEmail.trim())) {
+    found.supplierEmail = 'Enter a valid email address, like orders@example.com.';
+  }
   return found;
 }
 

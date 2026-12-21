@@ -24,7 +24,7 @@ function validatePassword(values) {
   return found;
 }
 
-export default function Account({ token }) {
+export default function Account({ token, onTokenChange }) {
   const toast = useToast();
   const profileForm = useFormErrors(validateProfile);
   const passwordForm = useFormErrors(validatePassword);
@@ -89,11 +89,13 @@ export default function Account({ token }) {
     setChangingPassword(true);
     setPasswordError(null);
     try {
-      await api('/auth/password', {
+      const result = await api('/auth/password', {
         token,
         method: 'PATCH',
         body: { currentPassword, newPassword },
       });
+      // Other devices are signed out; keep this one signed in with the fresh token.
+      if (result.token) onTokenChange?.(result.token);
       setCurrentPassword('');
       setNewPassword('');
       toast.success('Password changed successfully.');

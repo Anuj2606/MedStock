@@ -39,6 +39,21 @@ describe('Medicine API', () => {
     }
   });
 
+  it('rejects a malformed supplier email but allows an empty one', async () => {
+    const base = { name: 'Email check', quantity: 5, expiryDate: expiry(40) };
+    const bad = await withAuth(request(app).post('/api/medicines'), token)
+      .send({ ...base, batchNo: 'EM-1', supplierEmail: 'not-an-email' });
+    const empty = await withAuth(request(app).post('/api/medicines'), token)
+      .send({ ...base, batchNo: 'EM-2', supplierEmail: '' });
+    const valid = await withAuth(request(app).post('/api/medicines'), token)
+      .send({ ...base, batchNo: 'EM-3', supplierEmail: 'orders@example.test' });
+
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.code).toBe('VALIDATION_ERROR');
+    expect(empty.status).toBe(201);
+    expect(valid.status).toBe(201);
+  });
+
   it('rejects past expiry dates on create and update', async () => {
     const expired = await withAuth(request(app).post('/api/medicines'), token).send({
       name: 'Old medicine',

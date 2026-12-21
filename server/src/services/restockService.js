@@ -279,6 +279,11 @@ export async function getSupplierOrder(token) {
   if (!order) throw supplierOrderUnavailable();
 
   return {
+    lines: order.lines.map(({ medicineName, batchNo, quantity }) => ({
+      medicineName,
+      batchNo,
+      quantity,
+    })),
     medicineName: order.lines[0].medicineName,
     batchNo: order.lines[0].batchNo,
     quantity: order.lines[0].quantity,

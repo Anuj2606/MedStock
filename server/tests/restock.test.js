@@ -195,6 +195,7 @@ describe('Restock order API', () => {
     expect(response.status).toBe(200);
     expect(Object.keys(response.body.order).sort()).toEqual([
       'batchNo',
+      'lines',
       'medicineName',
       'orderDate',
       'quantity',

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { ErrorMessage } from '../components/Feedback.jsx';
 import { SkeletonRows } from '../components/Skeleton.jsx';
@@ -73,12 +73,19 @@ export default function SupplierOrder() {
         ) : (
           <>
             <dl className="mt-4 grid grid-cols-2 gap-3 rounded-lg bg-surface-container-low p-4 font-body text-body-md">
-              <dt className="text-on-surface-variant">Medicine</dt>
-              <dd className="text-right font-medium text-on-surface">{order.medicineName}</dd>
-              <dt className="text-on-surface-variant">Batch</dt>
-              <dd className="text-right font-medium text-on-surface">{order.batchNo}</dd>
-              <dt className="text-on-surface-variant">Quantity</dt>
-              <dd className="text-right font-medium text-on-surface">{order.quantity}</dd>
+              {(Array.isArray(order.lines) && order.lines.length > 0
+                ? order.lines
+                : [{ medicineName: order.medicineName, batchNo: order.batchNo, quantity: order.quantity }]
+              ).map((line, index) => (
+                <Fragment key={`${line.batchNo}-${index}`}>
+                  <dt className="text-on-surface-variant">Medicine</dt>
+                  <dd className="text-right font-medium text-on-surface">{line.medicineName}</dd>
+                  <dt className="text-on-surface-variant">Batch</dt>
+                  <dd className="text-right font-medium text-on-surface">{line.batchNo}</dd>
+                  <dt className="text-on-surface-variant">Quantity</dt>
+                  <dd className="text-right font-medium text-on-surface">{line.quantity}</dd>
+                </Fragment>
+              ))}
               <dt className="text-on-surface-variant">Order date</dt>
               <dd className="text-right font-medium text-on-surface">
                 {formatOrderDate(order.orderDate)}

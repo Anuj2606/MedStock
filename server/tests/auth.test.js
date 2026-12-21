@@ -170,6 +170,26 @@ describe('Auth API', () => {
     expect(updated.body.user.passwordHash).toBeUndefined();
   });
 
+  it('changes the password, signs out older sessions, and returns a fresh token', async () => {
+    await createOwner();
+    const login = await request(app).post('/api/auth/login').send({
+      email: ownerEmail,
+      password: ownerPassword,
+    });
+    const oldToken = login.body.token;
+    const changed = await request(app).patch('/api/auth/password')
+      .set('Authorization', `Bearer ${oldToken}`)
+      .send({ currentPassword: ownerPassword, newPassword: 'brand-new-password' });
+
+    expect(changed.status).toBe(200);
+    expect(typeof changed.body.token).toBe('string');
+    const withOld = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${oldToken}`);
+    const withNew = await request(app).get('/api/auth/me')
+      .set('Authorization', `Bearer ${changed.body.token}`);
+    expect(withOld.status).toBe(401);
+    expect(withNew.status).toBe(200);
+  });
+
   it('rejects password changes with the wrong current password', async () => {
     await createOwner();
     const login = await request(app).post('/api/auth/login').send({

@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import Assistant from './pages/Assistant.jsx';
 import Account from './pages/Account.jsx';
-import ConfirmDispatch from './pages/ConfirmDispatch.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import ExpiryLoss from './pages/ExpiryLoss.jsx';
 import Login from './pages/Login.jsx';
@@ -49,6 +48,7 @@ function Page({
   onNavigate,
   onRecordSale,
   onDraftRestock,
+  onTokenChange,
 }) {
   if (page === 'medicines') {
     return <Medicines token={token} initialFocusId={selectedMedicineId} />;
@@ -74,7 +74,7 @@ function Page({
     return <Assistant token={token} onOpenDraft={onOpenDraft} />;
   }
   if (page === 'account') {
-    return <Account token={token} />;
+    return <Account token={token} onTokenChange={onTokenChange} />;
   }
   return (
     <Dashboard
@@ -92,7 +92,6 @@ export default function App() {
   const [assistantDraftId, setAssistantDraftId] = useState('');
   const [selectedMedicineId, setSelectedMedicineId] = useState('');
   const isResetPasswordPage = window.location.pathname.replace(/\/+$/, '') === '/reset-password';
-  const isConfirmDispatchPage = window.location.pathname.replace(/\/+$/, '') === '/confirm-dispatch';
   const isSupplierOrderPage = window.location.pathname.replace(/\/+$/, '') === '/supplier/order';
 
   useEffect(() => {
@@ -107,6 +106,11 @@ export default function App() {
   }, []);
 
   function login(nextToken) {
+    localStorage.setItem('medstock-token', nextToken);
+    setToken(nextToken);
+  }
+
+  function updateToken(nextToken) {
     localStorage.setItem('medstock-token', nextToken);
     setToken(nextToken);
   }
@@ -149,7 +153,6 @@ export default function App() {
   }
 
   if (isResetPasswordPage) return <ResetPassword />;
-  if (isConfirmDispatchPage) return <ConfirmDispatch />;
   if (isSupplierOrderPage) return <SupplierOrder />;
   if (!token) return <Login onLogin={login} />;
 
@@ -213,6 +216,7 @@ export default function App() {
           onNavigate={navigate}
           onRecordSale={openSaleForMedicine}
           onDraftRestock={openRestockForMedicine}
+          onTokenChange={updateToken}
         />
       </main>
     </div>

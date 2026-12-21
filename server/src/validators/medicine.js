@@ -11,7 +11,10 @@ const medicineFields = {
   reorderLevel: z.number().int().min(0).optional(),
   supplierName: z.string().trim().optional(),
   supplierPhone: z.string().trim().optional(),
-  supplierEmail: z.string().trim().optional(),
+  supplierEmail: z.string().trim().refine(
+    (value) => value === '' || z.email().safeParse(value).success,
+    'Enter a valid email address',
+  ).optional(),
 };
 
 export const createMedicineSchema = z.object({
