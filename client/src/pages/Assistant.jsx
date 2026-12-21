@@ -38,7 +38,6 @@ export default function Assistant({ token, onOpenDraft }) {
   const [error, setError] = useState(null);
   const [historyError, setHistoryError] = useState(null);
   const [voiceError, setVoiceError] = useState('');
-  const [voiceLang, setVoiceLang] = useState(() => localStorage.getItem('medstock-voice-lang') || 'en');
   const [speakingIndex, setSpeakingIndex] = useState(-1);
   const recognitionRef = useRef(null);
   const inputRef = useRef(null);
@@ -135,12 +134,6 @@ export default function Assistant({ token, onOpenDraft }) {
     inputRef.current?.focus();
   }
 
-  function toggleVoiceLanguage() {
-    const next = voiceLang === 'hi' ? 'en' : 'hi';
-    setVoiceLang(next);
-    localStorage.setItem('medstock-voice-lang', next);
-  }
-
   function speakReply(index, text) {
     const synth = window.speechSynthesis;
     if (!synth) return;
@@ -152,7 +145,7 @@ export default function Assistant({ token, onOpenDraft }) {
     }
     const spoken = text.replace(/•/g, '').replace(/\n+/g, '. ').replace(/\s+/g, ' ').trim();
     const utterance = new SpeechSynthesisUtterance(spoken);
-    utterance.lang = /[\u0900-\u097F]/.test(spoken) ? 'hi-IN' : 'en-IN';
+    utterance.lang = 'en-IN';
     const voice = synth.getVoices().find((candidate) => candidate.lang === utterance.lang)
       || synth.getVoices().find((candidate) => candidate.lang.startsWith(utterance.lang.slice(0, 2)));
     if (voice) utterance.voice = voice;
@@ -175,7 +168,7 @@ export default function Assistant({ token, onOpenDraft }) {
     }
 
     const recognition = new SpeechRecognition();
-    recognition.lang = voiceLang === 'hi' ? 'hi-IN' : 'en-IN';
+    recognition.lang = 'en-IN';
     recognition.continuous = false;
     recognition.interimResults = false;
     recognition.onresult = (event) => {
@@ -568,19 +561,6 @@ export default function Assistant({ token, onOpenDraft }) {
                     mic
                   </span>
                   <span>{listening ? 'Stop' : 'Use voice'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleVoiceLanguage}
-                  disabled={!speechSupported || listening}
-                  aria-label={`Voice language: ${voiceLang === 'hi' ? 'Hindi' : 'English'}. Click to switch.`}
-                  title="Switch voice language"
-                  className="button-secondary"
-                >
-                  <span className="material-symbols-outlined text-[17px] text-primary" aria-hidden="true">
-                    translate
-                  </span>
-                  <span>{voiceLang === 'hi' ? 'हिन्दी' : 'English'}</span>
                 </button>
               </div>
               <p className="font-body text-[12px] text-on-surface-variant">
