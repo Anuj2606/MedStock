@@ -221,17 +221,18 @@ Production build of the client: `cd client && npm run build`.
 
 ## 8. AI development experience (Code0)
 
-I used the **Code0 VS Code extension** as a second pair of eyes on the existing code, mostly for read-only work: understanding a flow, reviewing a service for bugs, and writing a test. I did not take its output on trust. For each task I re-ran the tests or reproduced the behaviour in the running app before acting on it.
+I used the **Code0 VS Code extension** as a second pair of eyes on the existing code: understanding a flow, reviewing a service for bugs, writing a test, triaging a test failure and planning a new endpoint. I ran eight prompts in total. The five tasks below are the ones that produced something worth documenting; the others were a first attempt that failed on login errors and a request to write up this log. I did not take its output on trust. For each task I re-ran the tests or reproduced the behaviour in the running app before acting on it.
 
 What worked well:
 - Explaining unfamiliar code with exact file and function names, which made it quick to check.
 - Reviewing a service and listing concrete issues with line references.
 - Writing a test that follows the style of the existing tests.
+- Planning before editing: for a new API it checked the existing code, asked a clarifying question and wrote a plan first.
 
 Where it fell short:
-- Early attempts failed because the tool was not logged in, and one long task stopped at its request limit with no answer.
+- Early attempts failed with "Not logged in" errors; I switched Code0's model provider inside the extension and asked again. One long task then stopped at a 25-request cap I had set, before it gave an answer.
 - It could not click through the UI, so it could only check that the client builds. I tested the pages myself in the browser.
-- One review finding was wrong (task 2 below), which is why every claim was checked before any change.
+- One review finding was rarer than it first sounds (task 2 below), which is why every claim was checked before any change.
 
 ## 9. Code0 tasks
 
@@ -248,7 +249,7 @@ Where it fell short:
 - **How it helped:** It found no way to oversell (transaction, conditional stock decrement, retry on write conflicts) and listed eight possible issues with line numbers.
 - **What I verified myself:** I tested four of the eight against the real app:
   - Real: selling by name was case-sensitive; `name` and `soldBy` had no maximum length (a 5,000-character `soldBy` was accepted); the CSV export does not neutralise cells that start with `=`; and a bad `medicineId` is reported as "Invalid sale id".
-  - **Wrong:** it said returning an already-returned sale gives `404 NOT_FOUND`. In normal use it returns `409 SALE_ALREADY_RETURNED`; the 404 only appears when two returns race each other.
+  - **Accurate but rare:** it flagged that returning a sale can give `404 NOT_FOUND` instead of `409`. Code0 itself noted this is rarely hit. In normal use a second return gives `409 SALE_ALREADY_RETURNED`, and the 404 only appears when two returns race each other.
   - I did not check the other four.
 - **Outcome:** I fixed the case-sensitive name lookup and added maximum lengths, with regression tests in `sales.test.js` and `medicines.test.js`. The CSV and error-message items are listed under known limitations.
 
@@ -265,6 +266,13 @@ Where it fell short:
 - **How it helped:** It noticed the missing output, checked the repository (clean tree, no Sales API change), ran the sales tests (10 of 10) and the full suite (84 of 84 at the time), and said it could not reproduce a failure without the real output.
 - **What I verified myself:** I re-ran the suite on my own; it passed.
 - **Outcome:** No bug existed, so nothing was changed. It showed that the tool will not invent a cause when the evidence is missing.
+
+### Task 5 – Plan a new API endpoint
+
+- **Prompt:** "Add GET /api/restock/drafts to list the owner's drafts, newest first, with a status filter. Follow the existing route, controller, service and Zod patterns. Filter by userId."
+- **How it helped:** Instead of editing straight away it opened a plan. It noticed that `GET /api/restock/orders` already lists drafts newest first and asked how the two should relate. I answered "you decide", and it proposed one shared service function used by both routes, a Zod query schema that only allows `status` values `drafted`, `sent`, `dispatched` or `cancelled` (extra keys rejected), `{ userId }` on every query, and tests for ordering, the filter, bad input, owner isolation and a missing token.
+- **What I verified myself:** I checked the plan against the code: the four status values match the `RestockDraft` model, `/api/restock` is already behind the `authenticate` middleware, and `/orders` would keep working unchanged.
+- **Outcome:** A plan only. The endpoint is not part of this repository; listing orders is already covered by `GET /api/restock/orders`.
 
 ## 10. Testing and bug fixes
 
