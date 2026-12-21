@@ -158,6 +158,12 @@ export default function App() {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-surface-container-lowest focus:px-3 focus:py-2 focus:font-label focus:text-label-lg focus:text-primary focus:shadow-sm"
+      >
+        Skip to main content
+      </a>
       <header className="shrink-0 border-b border-outline-variant bg-surface-container-lowest">
         <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-2 sm:px-6 lg:px-8">
           <div className="flex shrink-0 items-center gap-2.5">
@@ -206,7 +212,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden px-4 py-3 sm:px-6 lg:px-8">
+      <main id="main-content" tabIndex={-1} className="mx-auto focus:outline-none flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden px-4 py-3 sm:px-6 lg:px-8">
         <Page
           page={page}
           token={token}

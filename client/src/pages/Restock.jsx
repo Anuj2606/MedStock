@@ -13,6 +13,32 @@ import { friendlyMessage } from '../utils/errors.js';
 import { fieldErrorsFromApi, isWholeNumber, useFormErrors } from '../utils/forms.js';
 import { ORDER_STATUS_LABEL, orderBadgeVariant } from '../utils/orders.js';
 
+const PREFS_KEY = 'medstock-restock-prefs';
+
+function readPrefs() {
+  try {
+    return JSON.parse(localStorage.getItem(PREFS_KEY)) || {};
+  } catch {
+    return {};
+  }
+}
+
+function rememberPrefs(medicineId, { quantity, channel }) {
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ ...readPrefs(), [medicineId]: { quantity, channel } }));
+  } catch {
+    // Storage can be unavailable (private mode); remembering is optional.
+  }
+}
+
+const STATUS_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'drafted', label: 'Drafted' },
+  { id: 'sent', label: 'Sent' },
+  { id: 'dispatched', label: 'Dispatched' },
+  { id: 'cancelled', label: 'Cancelled' },
+];
+
 function validateDraft(values) {
   const found = {};
   if (!values.medicineId) found.medicineId = 'Choose a medicine batch.';
@@ -38,6 +64,7 @@ export default function Restock({
   const toast = useToast();
   const { errors, setErrors, validateAll, checkField, clearErrors } = useFormErrors(validateDraft);
   const [lastUpdated, setLastUpdated] = useState(null);
+  const [orderFilter, setOrderFilter] = useState('all');
   const [detailOrderId, setDetailOrderId] = useState('');
   const [confirmAction, setConfirmAction] = useState(null);
   const [cancelling, setCancelling] = useState(false);
@@ -182,6 +209,7 @@ export default function Restock({
       setEditingMessage(false);
       setNotice('Draft created. Nothing has been sent.');
       toast.success('Draft created. Nothing has been sent.');
+      rememberPrefs(medicineId, { quantity: Number(quantity), channel });
     } catch (requestError) {
       setActionError(requestError);
       setErrors(fieldErrorsFromApi(requestError));
@@ -302,6 +330,9 @@ export default function Restock({
     window.setTimeout(() => setCopied(false), 1800);
   }
 
+  const visibleOrders = orderFilter === 'all'
+    ? liveOrders
+    : liveOrders.filter((order) => order.status === orderFilter);
   const detailOrder = detailOrderId
     ? liveOrders.find((order) => order._id === detailOrderId) || null
     : null;
@@ -364,8 +395,22 @@ export default function Restock({
                   aria-invalid={errors.medicineId ? 'true' : undefined}
                   value={medicineId}
                   onChange={(event) => {
-                    setMedicineId(event.target.value);
-                    if (errors.medicineId) checkField('medicineId', { medicineId: event.target.value, quantity });
+                    const nextId = event.target.value;
+                    setMedicineId(nextId);
+                    const remembered = readPrefs()[nextId];
+                    if (remembered) {
+                      setQuantity(String(remembered.quantity));
+                      if (remembered.channel && remembered.channel !== channel) {
+                        setChannel(remembered.channel);
+                        setDraft(null);
+                        setMessage('');
+                        setEditingMessage(false);
+                        setWhatsappLink('');
+                        setLinkOpened(false);
+                        setNotice('');
+                      }
+                    }
+                    if (errors.medicineId) checkField('medicineId', { medicineId: nextId, quantity });
                   }}
                 >
                   {medicines.map((medicine) => (
@@ -664,6 +709,27 @@ export default function Restock({
             <span>{ordersLoading ? 'Refreshing…' : 'Refresh'}</span>
           </button>
         </div>
+        <div className="mb-2 flex shrink-0 flex-wrap items-center gap-1.5" role="group" aria-label="Filter orders by status">
+          {STATUS_FILTERS.map((option) => {
+            const count = option.id === 'all'
+              ? liveOrders.length
+              : liveOrders.filter((order) => order.status === option.id).length;
+            const active = orderFilter === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setOrderFilter(option.id)}
+                className={active
+                  ? 'whitespace-nowrap rounded-full bg-primary px-3 py-1 font-label text-label-sm text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
+                  : 'whitespace-nowrap rounded-full border border-outline-variant bg-surface-container-lowest px-3 py-1 font-label text-label-sm text-on-surface hover:bg-surface-container-low focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'}
+              >
+                {option.label} ({count})
+              </button>
+            );
+          })}
+        </div>
         <div className="min-h-0 flex-1 overflow-auto">
           {ordersLoading && liveOrders.length === 0 ? (
             <SkeletonRows rows={5} label="Loading live orders…" />
@@ -671,6 +737,8 @@ export default function Restock({
             <ErrorMessage error={ordersError} />
           ) : liveOrders.length === 0 ? (
             <EmptyState>No live orders yet.</EmptyState>
+          ) : visibleOrders.length === 0 ? (
+            <EmptyState>No {orderFilter} orders.</EmptyState>
           ) : (
             <table className="w-full min-w-[700px] border-collapse text-left">
               <thead className="sticky top-0 z-10 bg-surface-container-lowest">
@@ -684,7 +752,7 @@ export default function Restock({
                 </tr>
               </thead>
               <tbody>
-                {liveOrders.map((order) => (
+                {visibleOrders.map((order) => (
                   <tr
                     key={order._id}
                     className="cursor-pointer border-b border-surface-container-high font-body text-body-md text-on-surface hover:bg-surface-container-low"
@@ -750,8 +818,8 @@ export default function Restock({
             cancel: 'Cancel this order?',
           }[confirmAction.type]}
           message={{
-            'send-email': `Send this order to ${draft?.supplierName || draftMedicine?.supplierName || 'the supplier'}? Nothing is sent until you confirm.`,
-            'whatsapp-opened': 'Confirm that you opened WhatsApp and sent this message. The order will be marked as sent.',
+            'send-email': `Send this order to ${draft?.supplierName || draftMedicine?.supplierName || 'the supplier'}${draft?.supplierEmail ? ` (${draft.supplierEmail})` : ''}? Nothing is sent until you confirm.`,
+            'whatsapp-opened': `Confirm that you opened WhatsApp${draftMedicine?.supplierPhone ? ` for ${draftMedicine.supplierPhone}` : ''} and sent this message. The order will be marked as sent.`,
             cancel: `Cancel this order to ${confirmAction.order?.supplierName || 'the supplier'}? A cancelled order cannot be sent later.`,
           }[confirmAction.type]}
           confirmLabel={{

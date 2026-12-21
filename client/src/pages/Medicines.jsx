@@ -3,6 +3,7 @@ import { api } from '../api/client.js';
 import ConfirmDialog from '../components/ConfirmDialog.jsx';
 import { EmptyState, ErrorMessage } from '../components/Feedback.jsx';
 import Field from '../components/Field.jsx';
+import Modal from '../components/Modal.jsx';
 import Pagination from '../components/Pagination.jsx';
 import { SkeletonRows } from '../components/Skeleton.jsx';
 import Spinner from '../components/Spinner.jsx';
@@ -82,7 +83,6 @@ export default function Medicines({ token }) {
   const [supplierFilter, setSupplierFilter] = useState(initialFilters.supplier);
   const [statusFilter, setStatusFilter] = useState(initialFilters.filter);
   const { errors, setErrors, validateAll, checkField, clearErrors } = useFormErrors(validateMedicine);
-  const formDialogRef = useRef(null);
   const [page, setPage] = useState(1);
   const [formOpen, setFormOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
@@ -236,24 +236,6 @@ export default function Medicines({ token }) {
       `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`,
     );
   }, [search, statusFilter, supplierFilter]);
-
-  useEffect(() => {
-    if (!formOpen) return undefined;
-    const trigger = document.activeElement;
-    formDialogRef.current?.querySelector('input:not([type=hidden])')?.focus();
-    function handleKeyDown(event) {
-      if (event.key === 'Escape' && !saving) {
-        event.preventDefault();
-        closePanel();
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      if (trigger instanceof HTMLElement && document.contains(trigger)) trigger.focus();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formOpen, saving]);
 
   const enrichedMedicines = useMemo(() => (
     medicines.map((medicine) => ({
@@ -658,33 +640,24 @@ export default function Medicines({ token }) {
 
       {/* Modal Add / Edit Medicine Batch Form (prevents page scrolling) */}
       {formOpen && (
-        <div
-          ref={formDialogRef}
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-on-surface/35 p-4 backdrop-blur-[1px]"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="medicine-modal-title"
+        <Modal
+          titleId="medicine-modal-title"
+          title={editingId ? 'Edit medicine batch' : 'Add medicine batch'}
+          onClose={closePanel}
+          busy={saving}
+          widthClass="max-w-3xl"
         >
-          <section className="w-full max-w-3xl rounded-xl border border-outline-variant bg-surface-container-lowest p-5 shadow-lg">
-            <div className="mb-4 flex items-center justify-between gap-3 border-b border-surface-container-high pb-3">
-              <div>
-                <h2 id="medicine-modal-title" className="font-headline text-headline-md text-on-surface">
-                  {editingId ? 'Edit medicine batch' : 'Add medicine batch'}
-                </h2>
-                <p className="font-body text-label-sm text-on-surface-variant">
-                  Each batch needs a unique number and a future expiry date.
-                </p>
-              </div>
-              <button type="button" onClick={closePanel} className="button-small" disabled={saving}>
-                Close
-              </button>
-            </div>
+          <section>
+            <p className="mb-3 font-body text-label-sm text-on-surface-variant">
+              Each batch needs a unique number and a future expiry date.
+            </p>
 
             <form className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4" onSubmit={submit} noValidate>
               {editingId ? (
                 <Field
                   label="Medicine name"
                   name="name"
+                  data-autofocus
                   placeholder="e.g. Amoxicillin 500mg"
                   required
                   value={form.name}
@@ -699,6 +672,7 @@ export default function Medicines({ token }) {
                   </label>
                   <input
                     id="medicine-name"
+                    data-autofocus
                     className="input-control"
                     name="name"
                     placeholder="e.g. Amoxicillin 500mg"
@@ -901,7 +875,7 @@ export default function Medicines({ token }) {
               </div>
             </form>
           </section>
-        </div>
+        </Modal>
       )}
 
       {confirmDelete && (
