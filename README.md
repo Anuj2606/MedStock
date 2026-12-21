@@ -46,7 +46,7 @@ It solves two everyday shop problems: finding expired stock after it is already 
 Versions are from `client/package.json` and `server/package.json`.
 
 - **Frontend:** React `^19.1.0`, Vite `^6.3.5`, Tailwind CSS `^3.4.17`
-- **Backend:** Node.js (ES modules), Express `^5.1.0`, Mongoose `^8.19.1`, Zod `^4.1.12`, `jsonwebtoken`, `bcryptjs`, Nodemailer `^7.0.6`, `cors`, `dotenv`, `nodemon` (dev)
+- **Backend:** Node.js (ES modules), Express `^5.1.0`, Mongoose `^9.13.6`, Zod `^4.1.12`, `jsonwebtoken`, `bcryptjs`, Nodemailer `^10.6.10`, `cors`, `dotenv`, `nodemon` (dev)
 - **Database:** MongoDB (Atlas, or a local replica set; transactions need a replica set)
 - **AI (optional):** Google Gemini API (`gemini-3-flash-preview`) used only as a fallback inside Doosey
 - **Testing:** Jest `^30.2.0`, Supertest `^7.1.4`, `mongodb-memory-server` `^10.2.3`
@@ -220,9 +220,6 @@ Production build of the client: `cd client && npm run build`.
 |---|---|
 | ![Expiry loss](docs/screenshots/expiry-loss.png) | ![Doosey](docs/screenshots/doosey.png) |
 
-- **Demo video:** link to be added.
-- **Live app:** not deployed; the app runs locally as described above.
-
 ## 8. AI development experience (Code0)
 
 I used the **Code0 VS Code extension** as a second pair of eyes on the existing code: understanding a flow, reviewing a service for bugs, writing a test, triaging a test failure and planning a new endpoint. I ran eight prompts in total. The five tasks below are the ones that produced something worth documenting; the others were a first attempt that failed on login errors and a request to write up this log. I did not take its output on trust. For each task I re-ran the tests or reproduced the behaviour in the running app before acting on it.
@@ -331,6 +328,8 @@ Each fix has a regression test.
 ```text
 MedStock/
 ├── README.md
+├── LICENSE
+├── .github/workflows/ci.yml   # CI: server tests and client build
 ├── docs/screenshots/           # screenshots used above
 ├── client/
 │   └── src/
