@@ -206,15 +206,19 @@ Without SMTP, drafts can still be created, edited and reviewed, but sending an e
 
 Production build of the client: `cd client && npm run build`.
 
-## 7. Screenshots or a short demonstration
+## 7. Screenshots
 
 | Dashboard | Medicines |
 |---|---|
 | ![Dashboard](docs/screenshots/dashboard.png) | ![Medicines](docs/screenshots/medicines.png) |
 
-| Restock draft and confirm | Doosey assistant |
+| Restock draft and confirm | Live orders with status timeline |
 |---|---|
-| ![Restock draft and confirm](docs/screenshots/restock-draft-confirm.png) | ![Doosey](docs/screenshots/doosey.png) |
+| ![Restock draft and confirm](docs/screenshots/restock-draft-confirm.png) | ![Live orders](docs/screenshots/live-orders.png) |
+
+| Expiry loss report | Doosey assistant |
+|---|---|
+| ![Expiry loss](docs/screenshots/expiry-loss.png) | ![Doosey](docs/screenshots/doosey.png) |
 
 - **Demo video:** link to be added.
 - **Live app:** not deployed; the app runs locally as described above.
