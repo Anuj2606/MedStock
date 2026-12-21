@@ -845,7 +845,7 @@ export default function Medicines({ token }) {
                 label="Supplier email"
                 name="supplierEmail"
                 type="email"
-                placeholder="orders@medplus.in"
+                placeholder="orders@example.com"
                 value={form.supplierEmail}
                 onChange={updateField}
                 error={errors.supplierEmail}
