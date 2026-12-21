@@ -2,356 +2,345 @@
 
 ## 1. Project name and description
 
-**MedStock** is a MERN pharmacy stock and expiry tracker built for a single small pharmacy owner. It tracks medicine batches separately with their expiry dates, reorder levels, and supplier contacts, shows what needs attention on a dashboard, records sales using FEFO (First Expired, First Out), and prepares supplier restock drafts before sending. It solves two everyday shop problems: finding expired stock after it is already on the shelf, and selling stock the shop does not actually have or should not sell.
+**MedStock** is a MERN pharmacy stock and expiry tracker for small pharmacies. Each owner signs up and gets a private inventory: medicine batches with expiry dates, reorder levels and supplier contacts; a dashboard that shows what needs attention; sales that always use the earliest-expiring stock first (FEFO); and supplier restock drafts that are only sent after the owner confirms.
+
+It solves two everyday shop problems: finding expired stock after it is already on the shelf, and selling stock the shop does not have or must not sell. It also includes **Doosey**, a chat assistant that answers questions about the owner's own stock, expiry, sales and restock orders.
+
+Repository: https://github.com/Anuj2606/MedStock
 
 ## 2. Features and functionality
 
-All features below exist in the current codebase:
-
-- **Auth**
-  - First-owner signup (`POST /api/auth/signup`), closed after the first account is created (`409 SIGNUP_CLOSED`).
-  - Email and password login (`POST /api/auth/login`) with case-insensitive email lookup, bcrypt password hashing (`bcryptjs`, 12 salt rounds on signup/seed), and a 12-hour JWT.
-  - Protected routes reject missing, malformed, or wrong-role tokens with `401 UNAUTHORIZED`.
-  - Sign-in and sign-up UI (`client/src/pages/Login.jsx`) storing the token in `localStorage`.
-- **Medicine management**
-  - Create, list, filter, edit, and delete medicine batches (`name`, `batchNo`, `quantity`, `expiryDate`, `reorderLevel`, `supplierName`, `supplierPhone`, `supplierEmail`).
-  - Rejects negative or non-integer quantities, past expiry dates in IST, and duplicate `(name, batchNo)` pairs.
-  - Supports server filters `?filter=expired`, `?filter=expiring` (today to +30 days in IST), and `?filter=low` (`quantity <= reorderLevel`).
-  - UI search, supplier filter, status filter pills, pagination, and add/edit modal (`client/src/pages/Medicines.jsx`).
-- **Sales**
-  - Records sales inside a MongoDB transaction by either `medicineId` or `name` using FEFO allocation across non-expired batches.
-  - Blocks sales of expired batches and sales exceeding available non-expired stock without modifying stock.
-  - Lists sales newest first with seller, timestamp (IST), medicine name, batch allocations, and status (`client/src/pages/Sales.jsx`).
-- **Returns**
-  - Returns a sale once inside a MongoDB transaction (`POST /api/sales/:id/return`), restoring each batch's allocated quantity and marking the sale `returned`.
-  - Rejects returning the same sale twice (`409 SALE_ALREADY_RETURNED`).
-- **Dashboard**
-  - Returns live counts and lists for expired batches, batches expiring within 30 days (with `daysLeft` and `actionNeeded`), and low-stock batches.
-  - Compact UI with inline filter on expiring batches, quick `Remove`, `Record sale`, `Draft restock`, and `Open` Doosey actions (`client/src/pages/Dashboard.jsx`).
-- **Restock drafts**
-  - Creates saved email or WhatsApp restock drafts without sending anything.
-  - Lets the owner fetch and edit draft text before sending; sent drafts cannot be edited.
-  - Sending requires `confirm: true`. Email uses Nodemailer SMTP; WhatsApp generates a `https://wa.me/` link and stays `drafted` until the owner confirms `{ confirm: true, opened: true }`.
-- **Doosey assistant and voice input**
-  - Authenticated chat powered by Google Gemini (`gemini-3-flash-preview`) with saved conversation history and a max of 3 validated tool calls per message (`get_expiring`, `get_low_stock`, `get_medicine`, `draft_restock`).
-  - Can create restock drafts when asked, never sends messages, and excludes supplier contact details from tool responses sent back to the model.
-  - Browser Web Speech API voice input (`en-IN`) in `client/src/pages/Assistant.jsx`.
-- **Testing**
-  - Automated backend integration test suites using Jest, Supertest, and `mongodb-memory-server` covering health, auth, medicines, sales/FEFO/returns, restock drafts, and the assistant API.
+- **Accounts**
+  - Open signup, login with case-insensitive email, bcrypt password hashing and a 12-hour JWT.
+  - Forgot / reset password by emailed link (30-minute, single-use token; the reply is the same for known and unknown emails).
+  - Profile page; changing the password signs out every other session.
+  - If a token is rejected, the app returns to the login page.
+  - Every record belongs to one owner and every query is filtered by it, so owners never see each other's data.
+- **Medicines (batches)**
+  - Add, edit, delete, search and filter batches (`name`, `batchNo`, `quantity`, `expiryDate`, `price`, `reorderLevel`, supplier name / phone / email).
+  - Rejects negative or fractional quantities, past expiry dates (in IST) and duplicate `(name, batchNo)` pairs.
+  - A medicine keeps one spelling: "paracetamol 500 MG" reuses the existing "Paracetamol 500 mg".
+  - Name suggestions and a next-batch-number helper when adding.
+  - Status filters: Expired, expiring within 30 days, low stock. Lists scroll inside the page and paginate beyond 20 batches.
+- **Sales and returns**
+  - Sells by batch or by medicine name, taking stock from the earliest-expiring batch first and spanning batches when needed.
+  - Blocks expired batches and sales larger than the available non-expired stock; a blocked sale changes nothing.
+  - Sales and returns run inside MongoDB transactions. A sale can be returned once, which restores each batch.
+  - Sale history and CSV export with a date range.
+- **Dashboard** – counts and lists of expired batches, batches expiring within 30 days, and low-stock batches, with shortcuts to record a sale or draft a restock.
+- **Expiry loss report** – expired units still in stock and their money value for a chosen date range.
+- **Restock**
+  - Saves email or WhatsApp restock drafts without sending anything; unsent drafts can be edited or cancelled.
+  - Sending needs an explicit confirmation. Email goes through SMTP and includes a unique, expiring supplier link; WhatsApp opens a `wa.me` link and the order is marked sent only after the owner confirms.
+  - The supplier opens the email link, sees the order and presses "Mark as dispatched". A link works once.
+  - A Live orders view shows every order and its status history (`drafted → sent → dispatched`, or `cancelled`).
+- **Doosey assistant**
+  - Answers from the owner's own data in a few milliseconds: what is expiring, low stock, stock and price of a medicine, sales and returns for a period, supplier and restock status, expiry loss.
+  - Can prepare a restock draft in a short conversation; it never sends anything and never shows supplier phone or email.
+  - Saved chat history, suggested questions, voice input and a read-aloud button (English, using the browser's speech features).
+  - Optional Google Gemini fallback for questions the built-in logic cannot answer (see Architecture).
+- **Other** – back arrows on every page, loading skeletons, toasts and confirm dialogs.
 
 ## 3. Technologies used
 
-Versions taken from `client/package.json` and `server/package.json`:
+Versions are from `client/package.json` and `server/package.json`.
 
-- **Frontend**
-  - React `^19.1.0` / React DOM `^19.1.0`
-  - Vite `^6.3.5` (`@vitejs/plugin-react` `^4.7.0`)
-  - Tailwind CSS `^3.4.17` (PostCSS `^8.5.6`, Autoprefixer `^10.4.21`)
-- **Backend**
-  - Node.js (ES modules, `"type": "module"`)
-  - Express `^5.1.0`
-  - Mongoose `^8.19.1`
-  - Zod `^4.1.12`
-  - `jsonwebtoken` `^9.0.2`
-  - `bcryptjs` `^3.0.2`
-  - Nodemailer `^7.0.6`
-  - `cors` `^2.8.5`, `dotenv` `^16.6.1`, `nodemon` `^3.1.10` (dev)
-- **Database**
-  - MongoDB (Atlas for production, local replica set or `mongodb-memory-server` for dev/tests)
-- **Testing**
-  - Jest `^30.2.0`
-  - Supertest `^7.1.4`
-  - `mongodb-memory-server` `^10.2.3`
+- **Frontend:** React `^19.1.0`, Vite `^6.3.5`, Tailwind CSS `^3.4.17`
+- **Backend:** Node.js (ES modules), Express `^5.1.0`, Mongoose `^8.19.1`, Zod `^4.1.12`, `jsonwebtoken`, `bcryptjs`, Nodemailer `^7.0.6`, `cors`, `dotenv`, `nodemon` (dev)
+- **Database:** MongoDB (Atlas, or a local replica set; transactions need a replica set)
+- **AI (optional):** Google Gemini API (`gemini-3-flash-preview`) used only as a fallback inside Doosey
+- **Testing:** Jest `^30.2.0`, Supertest `^7.1.4`, `mongodb-memory-server` `^10.2.3`
 
 ## 4. Application architecture
 
-The backend follows a four-layer structure with shared middleware:
+```text
+React client (Vite, hand-rolled routing, token in localStorage)
+        |  HTTP JSON + Authorization: Bearer <token>
+        v
+Express app (CORS + JSON)
+        |
+        v
+authenticate (JWT) -> validate (Zod)
+        |
+        v
+Routes -> Controllers -> Services -> Mongoose models -> MongoDB
+                           |
+                           +-> Nodemailer (SMTP)   +-> Gemini (Doosey fallback only)
+        v
+errorHandler  ->  { error: { code, message, details } }
+```
 
-- **Routes** (`server/src/routes/`) define paths and attach validation middleware.
-- **Controllers** (`server/src/controllers/`) read validated input, call services or models, and format JSON responses.
-- **Services** (`server/src/services/`) hold business rules, transactions, SMTP delivery, and Gemini API calls.
-- **Models** (`server/src/models/`) define Mongoose schemas and unique indexes (`User`, `Medicine`, `Sale`, `RestockDraft`, `AssistantConversation`).
-- **Middleware** (`server/src/middleware/`):
-  - `auth.js` verifies the Bearer JWT and checks `role === 'owner'`.
-  - `validate.js` validates `body`, `query`, or `params` with Zod and stores clean data on `request.validated`.
-  - `errorHandler.js` returns `{ error: { code, message, details } }` and hides internal details on `500` responses.
+- **Routes** (`server/src/routes/`) set paths and attach validation.
+- **Controllers** (`server/src/controllers/`) read validated input and shape the JSON response.
+- **Services** (`server/src/services/`) hold the business rules, transactions and email.
+- **Models** (`server/src/models/`): `User`, `Medicine`, `Sale`, `RestockDraft`, `AssistantConversation`.
+- **Middleware** (`server/src/middleware/`): `auth.js` (JWT), `validate.js` (Zod), `errorHandler.js`.
 
-Key domain rules:
+**Key rules**
 
-- **Expiry in IST:** Expiry is never stored as a boolean flag. It is computed against today's date in `Asia/Kolkata` using `server/src/utils/date.js`.
-- **FEFO sales:** `createSale` sorts batches for the medicine name by `{ expiryDate: 1, _id: 1 }` and deducts from the earliest-expiring non-expired batches first.
-- **Sale guards:** Sales are rejected with `400 EXPIRED_BATCH` if the selected `medicineId` is expired, and `400 INSUFFICIENT_STOCK` if total non-expired stock is below the requested quantity. Both sales and returns run in MongoDB transactions.
-- **Draft-before-send restock:** Creating a restock draft stores `status: 'drafted'` and sends nothing. `POST /api/restock/drafts/:id/send` requires `confirm: true` in the request body; WhatsApp drafts also stay `drafted` until `opened: true` is sent.
+- **Expiry is computed, never stored as a flag**, against today's date in IST (`Asia/Kolkata`, `server/src/utils/date.js`).
+- **FEFO:** a sale sorts the medicine's batches by `{ expiryDate, _id }` and deducts from the earliest non-expired ones. Errors: `400 EXPIRED_BATCH`, `400 INSUFFICIENT_STOCK`.
+- **Owner isolation:** every query includes the owner's `userId`; another owner's record looks like `404 NOT_FOUND`.
+- **Draft before send:** creating a draft sends nothing. Sending needs `confirm: true`; WhatsApp also needs `opened: true`.
+- **Supplier link:** only a hash of the token is stored; it expires after 7 days and works once.
+
+### How Doosey answers (RAG pipeline)
 
 ```text
-React Client (Vite)
-        |
-        | HTTP JSON + Authorization: Bearer <token>
-        v
-Express App (CORS + JSON parser)
-        |
-        v
-Middleware: authenticate (JWT) -> validate (Zod)
-        |
-        v
-Routes -> Controllers -> Services -> Mongoose Models -> MongoDB
-        |                   |
-        |                   +-> Nodemailer (SMTP) / Google Gemini API
-        v
-errorHandler ({ error: { code, message, details } })
+question -> router (intent rules, typo fixes, medicine/supplier entity linking, slots)
+              |
+              +-- known intent -> handler -> cached per-owner snapshot of the data -> reply (no LLM)
+              |
+              +-- unknown -> BM25 retrieval over the owner's data -> Gemini with validated tools
+                             (max 3 tool calls, 5-minute cache) -> reply
+                             if Gemini is unavailable -> friendly fallback reply (HTTP 200)
 ```
+
+- The snapshot is built per owner and invalidated whenever medicines, sales or restock orders change (a Mongoose plugin), so answers are never stale.
+- Most questions are answered by the handlers, so they are fast and cost no API calls; Gemini is only a fallback.
+- Replies are written in plain, human-style English. Supplier contact details are never included, and tools can only create drafts.
 
 ### API endpoints
 
-Copied directly from `server/src/app.js` and `server/src/routes/*.js`:
+All routes are under `/api`. "Auth" means a Bearer token is required.
 
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
-| `GET` | `/api/health` | No | Health check (`{ status: "ok" }`) |
-| `POST` | `/api/auth/signup` | No | Create the first (and only) owner account |
-| `POST` | `/api/auth/login` | No | Authenticate owner and return 12-hour JWT |
-| `GET` | `/api/dashboard` | Yes | Counts and lists for expired, expiring (30d), and low stock |
-| `GET` | `/api/medicines` | Yes | List medicines; optional `?filter=expired\|expiring\|low` |
-| `POST` | `/api/medicines` | Yes | Create a medicine batch |
-| `PUT` | `/api/medicines/:id` | Yes | Update a medicine batch |
-| `DELETE` | `/api/medicines/:id` | Yes | Delete a medicine batch |
-| `GET` | `/api/sales` | Yes | List recorded sales, newest first |
-| `POST` | `/api/sales` | Yes | Record a FEFO sale (`medicineId` or `name`, `quantity`, optional `soldBy`) |
-| `POST` | `/api/sales/:id/return` | Yes | Return a sale once and restore allocated stock |
-| `POST` | `/api/restock/drafts` | Yes | Create an email or WhatsApp restock draft |
-| `GET` | `/api/restock/drafts/:id` | Yes | Fetch a saved restock draft |
-| `PUT` | `/api/restock/drafts/:id` | Yes | Edit the message of an unsent restock draft |
-| `POST` | `/api/restock/drafts/:id/send` | Yes | Send email or get/confirm WhatsApp link (`confirm: true` required) |
-| `GET` | `/api/assistant/conversations` | Yes | List saved Doosey conversations |
-| `GET` | `/api/assistant/conversations/:id` | Yes | Fetch a single Doosey conversation |
-| `POST` | `/api/assistant/chat` | Yes | Send a chat message to Doosey |
+| `GET` | `/health` | No | Health check |
+| `POST` | `/auth/signup` | No | Create an owner account |
+| `POST` | `/auth/login` | No | Log in, returns a 12-hour JWT |
+| `POST` | `/auth/forgot-password` | No | Email a reset link (same reply for any email) |
+| `POST` | `/auth/reset-password` | No | Set a new password with a reset token |
+| `GET` / `PATCH` | `/auth/me` | Yes | Read / update the profile |
+| `PATCH` | `/auth/password` | Yes | Change password (signs out other sessions) |
+| `GET` | `/dashboard` | Yes | Expired, expiring (30 days) and low-stock lists |
+| `GET` | `/medicines` | Yes | List batches; optional `?filter=expired\|expiring\|low` |
+| `POST` | `/medicines` | Yes | Create a batch |
+| `PUT` / `DELETE` | `/medicines/:id` | Yes | Update / delete a batch |
+| `GET` | `/medicines/suggest` | Yes | Medicine name suggestions |
+| `GET` | `/medicines/next-batch` | Yes | Suggested next batch number |
+| `GET` | `/sales` | Yes | Sale history, newest first |
+| `POST` | `/sales` | Yes | Record a FEFO sale (`medicineId` or `name`) |
+| `POST` | `/sales/:id/return` | Yes | Return a sale once and restore stock |
+| `GET` | `/sales/export.csv` | Yes | Export sales as CSV |
+| `GET` | `/reports/expiry-loss` | Yes | Expiry loss for a date range |
+| `POST` | `/restock/drafts` | Yes | Create an email or WhatsApp draft |
+| `GET` / `PUT` | `/restock/drafts/:id` | Yes | Read / edit an unsent draft |
+| `POST` | `/restock/drafts/:id/send` | Yes | Send (needs `confirm: true`) |
+| `POST` | `/restock/drafts/:id/cancel` | Yes | Cancel an unsent draft |
+| `GET` | `/restock/orders` | Yes | All orders with status history |
+| `GET` | `/supplier/orders?token=` | No (token) | Supplier views an order |
+| `POST` | `/supplier/orders/dispatch` | No (token) | Supplier marks it dispatched |
+| `GET` | `/assistant/suggestions` | Yes | Suggested Doosey questions |
+| `GET` | `/assistant/conversations` | Yes | List saved chats |
+| `GET` | `/assistant/conversations/:id` | Yes | One saved chat |
+| `POST` | `/assistant/chat` | Yes | Ask Doosey |
+
+Errors always look like `{ "error": { "code", "message", "details" } }`.
 
 ## 5. Setup and installation instructions
 
 ### Prerequisites
 
-- **Node.js 18 or newer** (neither `package.json` sets an `engines` field; Node 18+ is the target tested version — `<VERIFY_YOUR_NODE_VERSION>`).
-- **MongoDB** (Atlas cluster or a local replica set; transactions require a replica set).
+- **Node.js 18 or newer** (developed and tested on Node 22).
+- **MongoDB** as a replica set: an Atlas cluster, a local replica set, or the temporary one started by `npm run db:dev`. Sales and returns use transactions.
 
 ### Steps
 
-1. Clone the repository:
+1. Clone and install:
    ```bash
-   git clone <REPO_URL>
+   git clone https://github.com/Anuj2606/MedStock.git
    cd MedStock
-   ```
-2. Install server and client dependencies:
-   ```bash
    cd server && npm install
    cd ../client && npm install
    ```
-3. Copy the example env files:
+2. Create the env files (on Windows PowerShell use `Copy-Item` instead of `cp`):
    ```bash
    cp server/.env.example server/.env
    cp client/.env.example client/.env
    ```
+3. Edit `server/.env` (at least `MONGODB_URI` and `JWT_SECRET`).
 
 ### Environment variables
 
 Server (`server/.env`):
 
-| Variable | Example placeholder | Purpose |
-|---|---|---|
-| `MONGODB_URI` | `<your-atlas-uri>` | MongoDB connection string (required). |
-| `PORT` | `5000` | Port the Express API listens on (default `5000`). |
-| `CLIENT_ORIGIN` | `http://localhost:5173` | Allowed CORS origin for the frontend (default `http://localhost:5173`). |
-| `JWT_SECRET` | `<random-secret-min-32-chars>` | Secret used to sign and verify JWTs (required, min 32 chars). |
-| `OWNER_EMAIL` | `<owner-email>` | Owner email used only by `npm run seed` (optional). |
-| `OWNER_PASSWORD` | `<strong-password-min-12-chars>` | Owner password used only by `npm run seed` (optional, min 12 chars). |
-| `SMTP_HOST` | `<smtp-host>` | SMTP server hostname for real email sending (optional). |
-| `SMTP_PORT` | `587` | SMTP server port (optional). |
-| `SMTP_SECURE` | `false` | Use TLS (`true` or `false`, default `false`). |
-| `SMTP_USER` | `<smtp-user>` | SMTP username (optional). |
-| `SMTP_PASSWORD` | `<smtp-password>` | SMTP password (optional). |
-| `SMTP_FROM` | `<sender-name-and-email>` | `From` header for restock emails (optional). |
-| `LLM_API_KEY` | `<your-google-ai-studio-api-key>` | Google Gemini API key for Doosey chat (optional). |
+| Variable | Purpose |
+|---|---|
+| `MONGODB_URI` | MongoDB connection string (required, must be a replica set). |
+| `JWT_SECRET` | Secret for signing tokens (required, at least 32 characters). |
+| `PORT` | API port (default `5000`). |
+| `CLIENT_ORIGIN` | Allowed CORS origin and the base of emailed links (default `http://localhost:5173`). |
+| `OWNER_EMAIL`, `OWNER_PASSWORD` | Used only by `npm run seed` (password at least 12 characters). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | Real email for restock orders and password reset (optional; Mailtrap works for testing). |
+| `LLM_API_KEY` | Google AI Studio key for Doosey's Gemini fallback (optional). |
 
-Client (`client/.env`):
+Client (`client/.env`): `VITE_API_URL`, default `http://localhost:5000/api`.
 
-| Variable | Example placeholder | Purpose |
-|---|---|---|
-| `VITE_API_URL` | `http://localhost:5000/api` | Base URL for backend API requests. |
-
-SMTP variables are needed only to send real emails. Creating, editing, and reviewing restock drafts works without SMTP configured (attempting to confirm an email send returns `503 SMTP_NOT_CONFIGURED`).
-
-### Creating the owner account
-
-You can create the single owner account in either way:
-
-- **Signup UI:** Start the app and submit the **Sign up** form (`POST /api/auth/signup`, minimum 6-character password). Signup closes immediately after the first owner exists.
-- **Seed script:** Set `OWNER_EMAIL` and `OWNER_PASSWORD` (minimum 12 characters) in `server/.env` and run `npm run seed` inside `server/`. This upserts the owner account and 5 sample medicines.
+Without SMTP, drafts can still be created, edited and reviewed, but sending an email returns `503 SMTP_NOT_CONFIGURED` and the draft stays a draft. Without `LLM_API_KEY`, Doosey still answers everything its built-in logic understands.
 
 ## 6. Instructions to run the application
 
-Start the optional in-memory replica set database (only if you do not have Atlas or a local replica set running):
+1. **Database.** Use Atlas or a local replica set, or start a temporary in-memory one (data is lost when it stops):
+   ```bash
+   cd server
+   npm run db:dev
+   ```
+   It prints a URI (port `27018`); put it in `MONGODB_URI`.
+2. **API** at http://localhost:5000:
+   ```bash
+   cd server
+   npm run dev
+   ```
+3. **Client** at http://localhost:5173:
+   ```bash
+   cd client
+   npm run dev
+   ```
+4. Open http://localhost:5173 and **Sign up**. Optionally run `npm run seed` in `server/` to create the owner from `OWNER_EMAIL` / `OWNER_PASSWORD` and five sample medicines.
+5. Run the backend tests (they start their own in-memory database):
+   ```bash
+   cd server
+   npm test
+   ```
 
-```bash
-cd server
-npm run db:dev
-```
-
-Seed sample data and the owner account (requires `OWNER_EMAIL` and `OWNER_PASSWORD` in `server/.env`):
-
-```bash
-cd server
-npm run seed
-```
-
-Start the API server (`http://localhost:5000`):
-
-```bash
-cd server
-npm run dev
-```
-
-Start the React client (`http://localhost:5173`):
-
-```bash
-cd client
-npm run dev
-```
-
-Run the backend test suite:
-
-```bash
-cd server
-npm test
-```
+Production build of the client: `cd client && npm run build`.
 
 ## 7. Screenshots or a short demonstration
 
-See [docs/screenshots/README.md](docs/screenshots/README.md) for the required captures.
+| Dashboard | Medicines |
+|---|---|
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Medicines](docs/screenshots/medicines.png) |
 
-- **Dashboard:** ![Dashboard](docs/screenshots/dashboard.png)
-- **Medicines:** ![Medicines](docs/screenshots/medicines.png)
-- **Sales (including a blocked sale):** ![Sales and blocked sale](docs/screenshots/sales-blocked.png)
-- **Restock draft and confirm:** ![Restock draft and confirm](docs/screenshots/restock-draft-confirm.png)
+| Sales – blocked sale | Restock draft and confirm |
+|---|---|
+| ![Blocked sale](docs/screenshots/sales-blocked.png) | ![Restock draft and confirm](docs/screenshots/restock-draft-confirm.png) |
 
-- **Demo video:** [Demo video](<DEMO_LINK>)
-- **Live app:** [Live app](<LIVE_LINK>) — Note: the free-tier backend may take about 30 seconds to wake up on the first request.
+| Doosey assistant |
+|---|
+| ![Doosey](docs/screenshots/doosey.png) |
+
+- **Demo video:** link to be added.
+- **Live app:** not deployed; the app runs locally as described above.
 
 ## 8. AI development experience (Code0)
 
-The Code0 VS Code extension was used during development. Real prompts, outputs, checks, and manual fixes are documented in [CODE0-LOG.md](CODE0-LOG.md).
+I used the **Code0 VS Code extension** as a second pair of eyes on the existing code, mostly for read-only work: understanding a flow, reviewing a service for bugs, and writing a test. I did not take its output on trust. For each task I re-ran the tests or reproduced the behaviour in the running app before acting on it.
 
-## 9. Known limitations
+What worked well:
+- Explaining unfamiliar code with exact file and function names, which made it quick to check.
+- Reviewing a service and listing concrete issues with line references.
+- Writing a test that follows the style of the existing tests.
 
-- **Single shop, single owner:** The `User` model enforces a unique index on `{ role: 1 }` with enum `['owner']`. Once one account exists, signup returns `409 SIGNUP_CLOSED`.
-- **Manual WhatsApp sending:** Restock generates a `https://wa.me/` link for the owner to open and send manually. Actual delivery is not tracked.
-- **No billing, GST, supplier orders, or payments:** The app tracks stock, sales quantities, returns, and restock drafts only.
-- **No barcode scanning:** Medicines and batches are entered and searched manually.
-- **No prescriptions or multi-shop stock:** Only one shop inventory is supported, with no patient or prescription records.
-- **SMTP required for email:** Sending restock emails fails with `503 SMTP_NOT_CONFIGURED` until all SMTP variables are set.
-- **Doosey requires Gemini API key:** Chat returns `503 LLM_NOT_CONFIGURED` without `LLM_API_KEY`, sends chat messages and basic inventory fields (no supplier contact details) to Google Gemini, uses hardcoded model `gemini-3-flash-preview`, and caps tool calls at 3 per message.
-- **Voice input browser support:** Uses the Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) with language hardcoded to `en-IN`; unsupported browsers fall back to typing.
-- **Other code-level limits and hardcoded values:**
-  - Timezone is hardcoded to `Asia/Kolkata` (IST) on server and client.
-  - JWT lifetime is hardcoded to `12h` with no refresh token or server-side revocation.
-  - Updating any field on an already-expired medicine fails with `400 PAST_EXPIRY_DATE` unless `expiryDate` is also moved to today or later.
-  - Selecting an expired `medicineId` in Sales blocks the sale even if another non-expired batch with the same name has stock.
-  - There is no endpoint to list all historical restock drafts; the Restock page only loads the current or Doosey-linked draft.
-  - `supplierEmail` is trimmed as a string on the API without email-format validation.
-  - CORS allows only one `CLIENT_ORIGIN`.
-  - Transactions in sales and returns require a MongoDB replica set (Atlas or `npm run db:dev`).
+Where it fell short:
+- Early attempts failed because the tool was not logged in, and one long task stopped at its request limit with no answer.
+- It could not click through the UI, so it could only check that the client builds. I tested the pages myself in the browser.
+- One review finding was wrong (task 2 below), which is why every claim was checked before any change.
 
-## Testing
+## 9. Code0 tasks
 
-Backend tests live in `server/tests/` (`health.test.js`, `auth.test.js`, `medicines.test.js`, `sales.test.js`, `restock.test.js`, `assistant.test.js`) and run with Jest, Supertest, and `mongodb-memory-server` (with `MongoMemoryReplSet` for transactional sales tests). They cover health checks, 404 error formatting, signup/login/JWT protection, medicine validation and IST filters, FEFO allocation, blocked expired/short-stock sales, single-return stock restoration, restock draft/edit/confirm flows with mocked Nodemailer, and Doosey tool validation/conversation history with mocked Gemini `fetch`.
+### Task 1 – Understand how a sale is recorded
 
-> **Test run status:** `npm test` could not be executed in this environment because `powershell` was not available on `PATH`. Run `cd server && npm test` locally and replace the placeholders below with the actual output.
+- **Prompt:** "Explain how a sale is recorded in this project, from the React Sales page to MongoDB. Cover the route, controller, service, FEFO batch selection, the transaction, and what happens when stock is short or a batch is expired. Name the files and functions involved."
+- **How it helped:** It gave a layer-by-layer walkthrough: `Sales.jsx` → `api()` → the sales route and Zod validator → `postSale` → `createSale`, which picks batches earliest-expiry first and does everything inside one transaction. It flagged two surprises: the batch you select is not necessarily the batch that is sold, and selling by name was case-sensitive.
+- **What I verified myself:** I read `createSale` and then tested the rules against a running copy: the earliest-expiry batch is sold first and a sale can span batches; an expired batch gives `EXPIRED_BATCH`; short stock gives `INSUFFICIENT_STOCK` with stock unchanged; and three simultaneous sales of 3 units against 5 in stock let exactly one succeed.
+- **Outcome:** The explanation was accurate. The case-sensitivity point became a bug I fixed (task 2).
 
-- **Passed:** `<TEST_PASS_COUNT>`
-- **Summary output:**
+### Task 2 – Review the sales service for bugs
+
+- **Prompt:** "Review the sales service for bugs like overselling, wrong error codes or missing validation. List each issue with the line and why it's a problem. Don't change files yet."
+- **How it helped:** It found no way to oversell (transaction, conditional stock decrement, retry on write conflicts) and listed eight possible issues with line numbers.
+- **What I verified myself:** I tested four of the eight against the real app:
+  - Real: selling by name was case-sensitive; `name` and `soldBy` had no maximum length (a 5,000-character `soldBy` was accepted); the CSV export does not neutralise cells that start with `=`; and a bad `medicineId` is reported as "Invalid sale id".
+  - **Wrong:** it said returning an already-returned sale gives `404 NOT_FOUND`. In normal use it returns `409 SALE_ALREADY_RETURNED`; the 404 only appears when two returns race each other.
+  - I did not check the other four.
+- **Outcome:** I fixed the case-sensitive name lookup and added maximum lengths, with regression tests in `sales.test.js` and `medicines.test.js`. The CSV and error-message items are listed under known limitations.
+
+### Task 3 – Test that owners cannot see each other's data
+
+- **Prompt:** "Write a test that two owners can't see each other's medicines or sales. Match the existing multitenancy tests."
+- **How it helped:** It added "hides each owner's medicines and sales from the other owner" to `server/tests/multitenancy.test.js`. The test runs in both directions and checks listing, search, CSV export, and that editing, selling and returning the other owner's records give the same `404 NOT_FOUND` response, with stock and sale statuses unchanged.
+- **What I verified myself:** I read the test, ran it (2 of 2 passing) and then ran the whole suite. I also repeated the check by hand against a running app with a second account: every list was empty and every edit, delete, sale, draft and read of the first owner's records returned 404.
+- **Outcome:** Kept and committed. It protects the most important rule in the app.
+
+### Task 4 – Triage a failing test
+
+- **Prompt:** "I changed the Sales API and a test fails. Here is the error output: [paste it]. Find the cause and propose a fix." The error output was missing; I had left the placeholder in.
+- **How it helped:** It noticed the missing output, checked the repository (clean tree, no Sales API change), ran the sales tests (10 of 10) and the full suite (84 of 84 at the time), and said it could not reproduce a failure without the real output.
+- **What I verified myself:** I re-ran the suite on my own; it passed.
+- **Outcome:** No bug existed, so nothing was changed. It showed that the tool will not invent a cause when the evidence is missing.
+
+## 10. Testing and bug fixes
+
+**Automated:** 90 tests in 10 suites, all passing.
 
 ```text
-<TEST_SUMMARY_OUTPUT>
+Test Suites: 10 passed, 10 total
+Tests:       90 passed, 90 total
 ```
 
-## Future work
+The suites in `server/tests/` cover health and 404 format, auth, password reset, dashboard, medicines (validation, IST filters, name casing), sales (FEFO, blocked sales, returns, limits), restock (drafts, edit, confirm, cancel, supplier dispatch, with mocked email), expiry-loss reports, owner isolation, and Doosey.
 
-- WhatsApp Cloud API integration for automated delivery tracking
-- Multiple shops and staff roles
-- Email verification and password reset
-- Expiry loss reports
-- Bulk restock across multiple low-stock batches in one draft
+**Manual:** I tested every page and workflow in the browser and the API against a throwaway database with a local mail catcher, so nothing was sent to a real address. This covered accounts and password reset, medicine validation, FEFO and parallel sales, returns, restock including the supplier dispatch page, the expiry-loss report, owner isolation and 28 Doosey questions.
+
+| Bug found | Fix |
+|---|---|
+| An expired or invalid login token left the user on a broken dashboard instead of the login page | The client now signs out and shows the login page |
+| Medicine names were case-sensitive ("paracetamol 500 MG" became a second medicine; selling by name was case-sensitive) | One spelling is kept per medicine and name lookups ignore case |
+| `soldBy` and the sale `name` had no length limit | Maximum lengths added |
+| A restock draft quantity of 10,000,000 was accepted | Quantity capped at 100,000 |
+| Doosey answered price questions with stock, and had awkward wording and money formatting | Added price answers; wording and ₹ formatting fixed |
+
+Each fix has a regression test.
+
+## 11. Known limitations
+
+- **Sales are recorded by hand.** There is no billing or barcode integration, so stock only changes when a sale is entered.
+- **WhatsApp is manual.** The owner opens the `wa.me` link and sends the message; delivery is not tracked and the supplier cannot mark a WhatsApp order as dispatched (only email orders carry the dispatch link).
+- **Email needs SMTP.** Emailed links (password reset, supplier dispatch) are built from `CLIENT_ORIGIN`, so they only open on the same machine until the app is deployed at a public address.
+- **Doosey**
+  - Replies and voice are English only (the browser's speech features must be supported).
+  - Gemini is optional and only a fallback; the free tier has a small quota, the model name is fixed in code, and a request can use at most 3 tool calls. Only inventory fields are sent to Gemini, never supplier contact details.
+  - A short phrase such as "order paracetamol 650" can read 650 as the quantity. It only creates a draft, and quantities are capped at 100,000.
+  - The message box sends with the button only, not the Enter key.
+- **Medicines search is exact text,** so a typo such as "ibuprofin" finds nothing (Doosey is typo-tolerant).
+- **Low stock is per batch,** not per medicine.
+- **Password rules differ:** signup and reset need 6 characters; changing the password needs 8.
+- **Small details:** the CSV export does not neutralise cells that start with `=`; a malformed `medicineId` in a sale is reported as "Invalid sale id"; on very narrow phone screens the top navigation is clipped.
+- **Fixed settings:** timezone is `Asia/Kolkata`, tokens last 12 hours with no refresh token, CORS allows one origin, and transactions need a MongoDB replica set.
+
+## 12. Future scope
+
+- Automatic sales recording: a `POST /api/sales/ingest` endpoint for a billing or POS system (same FEFO and expiry rules), plus CSV upload and barcode scanning.
+- Doosey replies and voice in Hindi and other languages.
+- A WhatsApp Business integration with delivery tracking and a supplier dispatch link.
+- Typo-tolerant medicine search and low-stock alerts per medicine.
+- Staff roles and multiple shops under one owner.
+- Deployment with a public URL so emailed links work for suppliers.
 
 ## Project structure
 
 ```text
 MedStock/
-├── CODE0-LOG.md
 ├── README.md
-├── docs/
-│   └── screenshots/
-│       └── README.md
+├── docs/screenshots/           # screenshots used above
 ├── client/
-│   ├── .env.example
-│   ├── index.html
-│   ├── package.json
-│   ├── postcss.config.js
-│   ├── tailwind.config.js
-│   ├── vite.config.js
 │   └── src/
-│       ├── App.jsx
-│       ├── main.jsx
-│       ├── styles.css
-│       ├── api/
-│       │   └── client.js
-│       ├── components/
-│       │   ├── Feedback.jsx
-│       │   ├── Field.jsx
-│       │   ├── Pagination.jsx
-│       │   └── StatusBadge.jsx
-│       ├── pages/
-│       │   ├── Assistant.jsx
-│       │   ├── Dashboard.jsx
-│       │   ├── Login.jsx
-│       │   ├── Medicines.jsx
-│       │   ├── Restock.jsx
-│       │   └── Sales.jsx
+│       ├── App.jsx             # routing, header, session handling
+│       ├── api/client.js       # fetch wrapper
+│       ├── components/         # modal, dialogs, toast, pagination, badges
+│       ├── pages/              # Dashboard, Medicines, Sales, ExpiryLoss, Restock,
+│       │                       # Assistant (Doosey), Account, Login, ResetPassword, SupplierOrder
 │       └── utils/
-│           └── batchStatus.js
 └── server/
-    ├── .env.example
-    ├── package.json
-    ├── scripts/
-    │   ├── dev-database.js
-    │   └── seed.js
+    ├── scripts/                # seed.js, dev-database.js
     ├── src/
-    │   ├── app.js
-    │   ├── server.js
-    │   ├── config/
-    │   │   ├── db.js
-    │   │   └── env.js
-    │   ├── controllers/
-    │   ├── llm/
-    │   │   └── medstockTools.js
-    │   ├── middleware/
-    │   │   ├── auth.js
-    │   │   ├── errorHandler.js
-    │   │   └── validate.js
-    │   ├── models/
-    │   ├── routes/
-    │   ├── services/
-    │   ├── utils/
-    │   │   └── date.js
-    │   └── validators/
-    └── tests/
-        ├── assistant.test.js
-        ├── auth.test.js
-        ├── health.test.js
-        ├── medicines.test.js
-        ├── restock.test.js
-        ├── sales.test.js
-        └── helpers/
-            └── auth.js
+    │   ├── app.js, server.js
+    │   ├── config/             # env, database
+    │   ├── controllers/  routes/  validators/  models/  middleware/
+    │   ├── services/           # business rules, email, assistant
+    │   ├── rag/                # Doosey: router, intents, handlers, snapshot, BM25, cache
+    │   ├── llm/                # Gemini tool definitions
+    │   └── utils/date.js       # IST helpers
+    └── tests/                  # Jest + Supertest suites
 ```
-
-## License
-
-TODO: choose a license
