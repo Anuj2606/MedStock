@@ -20,7 +20,7 @@ import {
   isLowStock,
 } from '../utils/batchStatus.js';
 
-const PAGE_SIZE = 7;
+const PAGE_SIZE = 20;
 const STATUS_FILTERS = ['expired', 'expiring', 'low'];
 
 function readUrlFilters() {
